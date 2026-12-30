@@ -1,6 +1,7 @@
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -150,6 +151,7 @@ def _make_client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.test_id("TC-013")
 def test_building_crud_archive_filter_and_pagination() -> None:
     client = _make_client()
 
@@ -197,6 +199,7 @@ def test_building_crud_archive_filter_and_pagination() -> None:
     assert missing.status_code == 404
 
 
+@pytest.mark.test_id("TC-014")
 def test_heating_system_and_gateway_lifecycle() -> None:
     client = _make_client()
 

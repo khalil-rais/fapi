@@ -16,6 +16,7 @@ from app.models.heating_system import HeatingSystem
 from app.models.telemetry import Telemetry
 
 
+@pytest.mark.test_id("TC-023")
 @pytest.mark.anyio
 async def test_analytics_time_bucket_and_efficiency_against_timescaledb() -> None:
     """Integrationstest für time_bucket und Effizienz-KPIs gegen TimescaleDB."""

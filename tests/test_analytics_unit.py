@@ -83,6 +83,7 @@ def _make_client(
     return TestClient(app)
 
 
+@pytest.mark.test_id("TC-020")
 def test_telemetry_series_and_range_validation() -> None:
     system = _make_system()
     bucket = TelemetryBucket(
@@ -138,6 +139,7 @@ def test_telemetry_series_and_range_validation() -> None:
     assert missing.status_code == 404
 
 
+@pytest.mark.test_id("TC-021")
 @pytest.mark.parametrize("system_type", list(SystemType))
 def test_efficiency_kpis_for_each_system_type(system_type: SystemType) -> None:
     system = _make_system(system_type)
@@ -162,6 +164,7 @@ def test_efficiency_kpis_for_each_system_type(system_type: SystemType) -> None:
     assert data["estimated_co2_kg"] == round(100.0 * expected_factor, 3)
 
 
+@pytest.mark.test_id("TC-022")
 def test_efficiency_handles_empty_telemetry() -> None:
     system = _make_system(SystemType.HEAT_PUMP)
     client = _make_client(system)

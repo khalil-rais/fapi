@@ -10,6 +10,7 @@ from app.main import create_app
 from app.models.building import Building
 
 
+@pytest.mark.test_id("TC-015")
 @pytest.mark.anyio
 async def test_assets_crud_against_timescaledb() -> None:
     """Integrationstest gegen die laufende TimescaleDB (wird übersprungen, falls DB offline)."""

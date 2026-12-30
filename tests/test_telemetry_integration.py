@@ -17,6 +17,7 @@ from app.repositories.telemetry import TelemetryRepository
 from app.services.telemetry import TelemetryService
 
 
+@pytest.mark.test_id("TC-019")
 @pytest.mark.anyio
 async def test_telemetry_hypertable_and_idempotent_ingestion() -> None:
     """Integrationstest gegen TimescaleDB (wird übersprungen, falls DB offline)."""

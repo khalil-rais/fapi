@@ -2,9 +2,12 @@ import json
 import logging
 import sys
 
+import pytest
+
 from app.core.logging import JsonFormatter
 
 
+@pytest.mark.test_id("TC-004")
 def test_formats_message_and_extra_fields_as_json() -> None:
     record = logging.makeLogRecord(
         {"name": "test", "levelname": "INFO", "msg": "Hallo %s", "args": ("Welt",), "gateway": "g1"}
@@ -14,6 +17,7 @@ def test_formats_message_and_extra_fields_as_json() -> None:
     assert entry == {"level": "INFO", "logger": "test", "message": "Hallo Welt", "gateway": "g1"}
 
 
+@pytest.mark.test_id("TC-005")
 def test_includes_exception_on_a_single_line() -> None:
     try:
         raise ValueError("kaputt")
