@@ -14,7 +14,9 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 2. **TimescaleDB** – Relationale Datenbank mit Zeitreihen-Erweiterung (PostgreSQL)
 3. **Eclipse Mosquitto** – MQTT-Message-Broker für die IoT-Kommunikation
 
-Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird im Rahmen von `fapi-2` als eigenständiger Container über `docker-compose.yml` betrieben.
+Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
+
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Mit `fapi-2` sind das Grundgerüst, der Container-Stack, das JSON-Logging sowie `/health` und `/ready` umgesetzt (Kapitel 6 bis 10). Datenbankschema, `/api/v1/...`, Telemetrieverarbeitung, Alarme und Befehle folgen ab `fapi-3` (siehe `Umsetzungsschritte.md`).
 
 ---
 
@@ -98,8 +100,111 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 
 ## 6. Betriebsübersicht (Docker Compose)
 
-| Komponente | Standard-Port | Primäres Protokoll | Aufgabe im Stack |
-| :--- | :--- | :--- | :--- |
-| **FastAPI** | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability |
-| **TimescaleDB** | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
-| **Eclipse Mosquitto** | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
+| Komponente | Service | Image | Port | Protokoll | Aufgabe im Stack |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **FastAPI** | `api` | Eigenes Image (`python:3.13-slim`) | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability |
+| **TimescaleDB** | `timescaledb` | `timescale/timescaledb:2.17.2-pg17` | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
+| **Eclipse Mosquitto** | `mosquitto` | `eclipse-mosquitto:2.0` | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
+
+### 6.1 Startreihenfolge und Persistenz
+- Alle Services besitzen einen Healthcheck. `api` startet erst, wenn `timescaledb` und `mosquitto` als *healthy* gelten.
+- Die Daten liegen in den Volumes `timescaledb-data` und `mosquitto-data` und bleiben nach `docker compose down` erhalten.
+- Der API-Container läuft mit einem Benutzer ohne Root-Rechte.
+
+### 6.2 Bedienung
+
+| Befehl | Wirkung |
+| :--- | :--- |
+| `docker compose up -d --build --wait` | Stack bauen, starten und auf *healthy* warten |
+| `docker compose ps` | Status der Services anzeigen |
+| `docker compose logs -f api` | Logs der API verfolgen |
+| `docker compose down` | Stack stoppen, Daten bleiben erhalten |
+| `docker compose down -v` | Stack stoppen und **alle Daten löschen** |
+
+### 6.3 Sicherheitshinweis
+Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erlaubt anonymen Zugriff ohne TLS, und die Datenbank verwendet ein Standardpasswort. Die Ports sind deshalb ausschließlich an `127.0.0.1` gebunden.
+
+---
+
+## 7. Projektstruktur
+
+```text
+app/
+├── main.py            Anwendungsfabrik, Auf- und Abbau der Verbindungen
+├── api/               HTTP-Endpunkte und Antwortmodelle
+├── services/          Geschäftslogik
+├── repositories/      Datenbankzugriffe
+├── mqtt/              MQTT-Client
+└── core/              Konfiguration und Logging
+docker/mosquitto/      Broker-Konfiguration
+tests/                 Unit-Tests
+```
+
+Die Aufrufrichtung ist `api` → `services` → `repositories` bzw. `mqtt`. Die Geschäftslogik kennt kein HTTP und lässt sich ohne laufende Infrastruktur testen.
+
+---
+
+## 8. Konfiguration
+
+Die Konfiguration erfolgt über Umgebungsvariablen oder eine lokale `.env`-Datei (Vorlage: `.env.example`). Die `.env`-Datei wird nicht versioniert.
+
+| Variable | Standardwert | Bedeutung |
+| :--- | :--- | :--- |
+| `LOG_LEVEL` | `INFO` | Minimale Stufe der ausgegebenen Logs |
+| `POSTGRES_HOST` | `localhost` | Datenbank-Host |
+| `POSTGRES_PORT` | `5432` | Datenbank-Port |
+| `POSTGRES_USER` | `thermopilot` | Datenbank-Benutzer |
+| `POSTGRES_PASSWORD` | `thermopilot` | Datenbank-Passwort |
+| `POSTGRES_DB` | `thermopilot` | Datenbankname |
+| `MQTT_HOST` | `localhost` | Broker-Host |
+| `MQTT_PORT` | `1883` | Broker-Port |
+| `READINESS_TIMEOUT_SECONDS` | `2` | Maximale Dauer der Datenbankprüfung in `/ready` |
+
+Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:5432`, `mosquitto:1883`). `POSTGRES_PORT` und `MQTT_PORT` ändern dort nur den auf dem Host veröffentlichten Port.
+
+---
+
+## 9. Observability
+
+### 9.1 Endpunkte
+
+| Endpunkt | Prüfung | Antwort |
+| :--- | :--- | :--- |
+| `GET /health` | Der Prozess antwortet (Liveness) | `200` |
+| `GET /ready` | Datenbank und MQTT-Broker sind erreichbar (Readiness) | `200` oder `503` |
+
+`/ready` führt `SELECT 1` auf der Datenbank aus und wertet den Zustand der bestehenden MQTT-Verbindung aus. Beispiel bei ausgefallenem Broker (`503`):
+
+```json
+{"status": "not_ready", "checks": {"database": "ok", "mqtt": "unavailable"}}
+```
+
+### 9.2 Verhalten bei Ausfällen
+- Die API startet auch ohne erreichbare Datenbank oder erreichbaren Broker und meldet dann `not_ready`.
+- Die MQTT-Verbindung wird automatisch wiederhergestellt, mit Wartezeiten zwischen 1 und 30 Sekunden.
+- Datenbankverbindungen werden vor der Nutzung geprüft und bei Bedarf neu aufgebaut.
+
+### 9.3 Logging
+Die API schreibt jeden Log-Eintrag, auch die von Uvicorn, als einzeiliges JSON-Objekt auf `stdout`. Zusätzliche Felder werden im Code über `extra={...}` ergänzt:
+
+```json
+{"timestamp": "2026-12-30T12:54:16.634050+00:00", "level": "INFO", "logger": "app.mqtt.client", "message": "MQTT connected", "host": "mosquitto", "port": 1883}
+```
+
+Fehler enthalten den Stacktrace im Feld `exception`.
+
+---
+
+## 10. Entwicklung und Qualitätssicherung
+
+Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt benötigt Python 3.13 oder neuer; die genauen Paketversionen sind in `uv.lock` festgeschrieben.
+
+| Befehl | Zweck |
+| :--- | :--- |
+| `uv sync` | Abhängigkeiten installieren |
+| `uv run pytest` | Tests ausführen |
+| `uv run ruff check .` | Linting |
+| `uv run ruff format .` | Code formatieren |
+| `uv run mypy` | Typprüfung (strict) |
+
+Die Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
