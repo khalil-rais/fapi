@@ -3,7 +3,7 @@ from app.db.base import Base
 
 
 def test_all_expected_tables_are_registered() -> None:
-    expected = {"buildings", "heating_systems", "gateways", "alerts", "commands"}
+    expected = {"buildings", "heating_systems", "gateways", "alerts", "commands", "telemetry"}
     assert expected == set(Base.metadata.tables.keys())
 
 
@@ -20,5 +20,6 @@ def test_expected_relational_indexes_exist() -> None:
         "ix_alerts_heating_system_id_rule_code_status",
         "ix_commands_heating_system_id_created_at",
         "ix_commands_gateway_id_status",
+        "ix_telemetry_heating_system_id_timestamp_desc",
     }
     assert expected_indexes.issubset(indexes)

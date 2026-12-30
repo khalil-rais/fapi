@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -12,8 +14,12 @@ from app.core.logging import configure_logging
 from app.db.session import create_session_factory
 from app.mqtt.client import MqttClient
 from app.repositories.health import HealthRepository
+from app.repositories.telemetry import TelemetryRepository
 from app.services.exceptions import ConflictError, NotFoundError
 from app.services.health import HealthService
+from app.services.telemetry import TelemetryService
+
+logger = logging.getLogger(__name__)
 
 OPENAPI_TAGS = [
     {"name": "observability", "description": "Liveness- und Readiness-Prüfungen"},
@@ -30,10 +36,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        loop = asyncio.get_running_loop()
         engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+        session_factory = create_session_factory(engine)
         mqtt_client = MqttClient(settings.mqtt_host, settings.mqtt_port)
+
+        async def _handle_telemetry(topic: str, payload: bytes) -> None:
+            async with session_factory() as session:
+                service = TelemetryService(TelemetryRepository(session))
+                await service.ingest_mqtt_message(topic, payload)
+
+        def _on_telemetry_message(topic: str, payload: bytes) -> None:
+            future = asyncio.run_coroutine_threadsafe(_handle_telemetry(topic, payload), loop)
+            future.add_done_callback(
+                lambda fut: (
+                    logger.error(
+                        "Telemetry ingestion task failed",
+                        extra={"topic": topic, "error": repr(fut.exception())},
+                    )
+                    if not fut.cancelled() and fut.exception() is not None
+                    else None
+                )
+            )
+
+        mqtt_client.subscribe("gateways/+/telemetry", _on_telemetry_message)
+
         app.state.engine = engine
-        app.state.session_factory = create_session_factory(engine)
+        app.state.session_factory = session_factory
+        app.state.mqtt_client = mqtt_client
         app.state.health_service = HealthService(
             HealthRepository(engine), mqtt_client, settings.readiness_timeout_seconds
         )

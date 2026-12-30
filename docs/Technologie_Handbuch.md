@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`  
 
 ---
 
@@ -16,13 +16,14 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 12):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 13):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
 > - **`fapi-4`:** Anlagen- und Gateway-Verwaltung (CRUD, Archivierung, Filter, Paginierung sowie Unit- und Integrationstests)
+> - **`fapi-5`:** Telemetrieaufnahme über MQTT mit Validierung, Idempotenz und Speicherung in einer Hypertable
 >
-> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Telemetrieverarbeitung, Analysen, Alarmierung und Befehlsversand folgen ab `fapi-5` (siehe `Umsetzungsschritte.md`).
+> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Analysen, Alarmierung und Befehlsversand folgen ab `fapi-6` (siehe `Umsetzungsschritte.md`). Telemetrie ist bis dahin nur direkt in der Datenbank einsehbar, nicht über die REST-API.
 
 ---
 
@@ -147,7 +148,7 @@ app/
 ├── repositories/      Datenbankzugriffe (SQLAlchemy-Abfragen und Transaktionen)
 ├── models/            SQLAlchemy-Modelle und Enums
 ├── db/                Deklarative Basis und Datenbank-Sessions
-├── mqtt/              MQTT-Client
+├── mqtt/              MQTT-Client mit Subscriptions und automatischem Reconnect
 └── core/              Konfiguration, Logging und Authentifizierung
 alembic/versions/      Datenbankmigrationen
 docker/mosquitto/      Broker-Konfiguration
@@ -182,6 +183,8 @@ TimescaleDB
 - **`api/` (HTTP-Schicht):** Definiert Routen, Statuscodes (`201`, `200`, `404`, `409`), Query-Filter (`limit`, `offset`, `city`, `system_type`, `status`) und verdrahtet die Dependencies (`get_db_session` → Repository → Service). Sie enthält keine Datenbankabfragen und keine Geschäftslogik.
 - **`services/` (Geschäftslogik):** Kapselt fachliche Regeln, z. B. dass eine Heizungsanlage nur für ein existierendes Gebäude angelegt werden darf oder dass eine Gateway-Seriennummer eindeutig sein muss. Bei Verstößen werden fachliche Exceptions (`NotFoundError`, `ConflictError`) ausgelöst, die `app/main.py` zentral auf HTTP `404` bzw. `409` abbildet. Services arbeiten gegen `Protocol`-Schnittstellen statt direkt gegen SQLAlchemy-Sessions – dadurch lassen sie sich in Unit-Tests mit einfachen In-Memory-Attrappen ohne laufende Datenbank testen.
 - **`repositories/` (Persistenzschicht):** Kapselt alle SQLAlchemy-Operationen (`create`, `get`, `list`, `update`) auf einer `AsyncSession`. Nur diese Schicht kennt SQL-Filter (`WHERE`, `ILIKE`, `LIMIT`/`OFFSET`) und `commit()`/`refresh()`.
+
+MQTT-Nachrichten nutzen dieselben Schichten. Statt `api/` ist hier `mqtt/` der Eingang, `app/main.py` verbindet beide (siehe Kapitel 13).
 
 ---
 
@@ -225,6 +228,7 @@ Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:
 - Die API startet auch ohne erreichbare Datenbank oder erreichbaren Broker und meldet dann `not_ready`.
 - Die MQTT-Verbindung wird automatisch wiederhergestellt, mit Wartezeiten zwischen 1 und 30 Sekunden.
 - Datenbankverbindungen werden vor der Nutzung geprüft und bei Bedarf neu aufgebaut.
+- Telemetrie kann bei Ausfällen verloren gehen (siehe Kapitel 13.5).
 
 ### 9.3 Logging
 Die API schreibt jeden Log-Eintrag, auch die von Uvicorn, als einzeiliges JSON-Objekt auf `stdout`. Zusätzliche Felder werden im Code über `extra={...}` ergänzt:
@@ -250,7 +254,7 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run mypy` | Typprüfung (strict) |
 | `uv run alembic check` | Prüfen, ob Modelle und Datenbankschema übereinstimmen (benötigt laufende Datenbank) |
 
-Die Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
+Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist nicht automatisiert getestet, sondern lässt sich wie in Kapitel 13.6 manuell prüfen. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
 
 ---
 
@@ -280,7 +284,7 @@ Das relationale Datenbankschema und die Datenbankschicht sind mit **SQLAlchemy**
 **Typischer Ablauf:**
 1. SQLAlchemy-Modelle anlegen oder anpassen.
 2. Migration erzeugen: `uv run alembic revision --autogenerate -m "beschreibung"`
-3. Generierte Datei prüfen (TimescaleDB-spezifische Befehle wie `create_hypertable(...)` ab `fapi-5` werden per `op.execute(...)` ergänzt).
+3. Generierte Datei prüfen (TimescaleDB-spezifische Befehle wie `create_hypertable(...)` werden per `op.execute(...)` ergänzt, siehe `0002_telemetry_hypertable`).
 4. Migration anwenden: `uv run alembic upgrade head` (bzw. zurückrollen mit `uv run alembic downgrade -1`).
 
 ### 11.3 Abgrenzung
@@ -289,7 +293,7 @@ Das relationale Datenbankschema und die Datenbankschicht sind mit **SQLAlchemy**
 - **Alembic** ist das Migrationswerkzeug, das auf den SQLAlchemy-Modellen aufsetzt und Schema-Änderungen reproduzierbar einspielt.
 
 ### 11.4 Datenbankschema
-Die Migration `0001_initial_schema` legt fünf Tabellen an:
+Die Migration `0001_initial_schema` legt die fünf relationalen Tabellen an, `0002_telemetry_hypertable` ergänzt die Zeitreihentabelle `telemetry`:
 
 | Tabelle | Inhalt | Verweist auf |
 | :--- | :--- | :--- |
@@ -298,11 +302,14 @@ Die Migration `0001_initial_schema` legt fünf Tabellen an:
 | `gateways` | IoT-Gateways mit eindeutiger Seriennummer, Status, Firmware und `last_seen_at` | `heating_systems` |
 | `alerts` | Alarme mit Regelcode, Schweregrad, Status und Zeitpunkten | `heating_systems` |
 | `commands` | Befehle mit JSONB-Payload, Status und Zeitpunkten | `heating_systems`, `gateways` |
+| `telemetry` | Zeitgestempelte Messwerte (Hypertable, siehe Kapitel 13.4) | `heating_systems`, `gateways` |
 
 ```text
-buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ── n commands
+buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ─┬─ n commands
+                                    │                └─ n telemetry
                                     ├─ n alerts
-                                    └─ n commands
+                                    ├─ n commands
+                                    └─ n telemetry
 ```
 
 **Wertebereiche (PostgreSQL-Enums):**
@@ -316,10 +323,10 @@ buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ── n commands
 | `command_status` | `pending`, `sent`, `acknowledged`, `failed` |
 
 **Konventionen:**
-- Primärschlüssel sind UUIDs, Zeitstempel werden mit Zeitzone gespeichert.
+- Primärschlüssel sind UUIDs (Ausnahme: `telemetry` mit `(heating_system_id, timestamp)`), Zeitstempel werden mit Zeitzone gespeichert.
 - Namen von Constraints und Indizes folgen einem festen Schema (`pk_`, `fk_`, `uq_`, `ix_`), damit Migrationen sie eindeutig ansprechen können.
 - Standardwerte wie UUIDs, Zeitstempel und Anfangsstatus setzt SQLAlchemy, nicht die Datenbank. Bei direkten SQL-Inserts müssen sie angegeben werden.
-- Fremdschlüssel verwenden `ON DELETE CASCADE`: Das Löschen eines Gebäudes entfernt auch alle zugehörigen Anlagen, Gateways, Alarme und Befehle. Für den Normalfall ist deshalb die Archivierung über `is_archived` vorgesehen.
+- Fremdschlüssel verwenden `ON DELETE CASCADE`: Das Löschen eines Gebäudes entfernt auch alle zugehörigen Anlagen, Gateways, Alarme, Befehle und Messwerte. Für den Normalfall ist deshalb die Archivierung über `is_archived` vorgesehen.
 
 **Indizes:**
 
@@ -330,6 +337,7 @@ buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ── n commands
 | `gateways` | `heating_system_id`; `status`; `serial_number` (eindeutig) |
 | `alerts` | `(heating_system_id, status)`; `(heating_system_id, rule_code, status)` |
 | `commands` | `(heating_system_id, created_at)`; `(gateway_id, status)` |
+| `telemetry` | `(heating_system_id, timestamp DESC)`; `timestamp DESC` (von TimescaleDB angelegt) |
 
 ### 11.5 Datenbank-Sessions
 Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über die Dependency `get_db_session` (`app/db/session.py`) eine eigene Session pro Anfrage. Sie wird am Ende automatisch geschlossen, ein `commit()` muss jedoch explizit erfolgen.
@@ -365,4 +373,68 @@ curl -H "X-API-Key: dev-api-key" http://localhost:8000/api/v1/meta
 Bei fehlendem oder falschem Schlüssel antwortet die API mit `401`. In der Swagger-Oberfläche unter `/docs` wird der Schlüssel über **Authorize** hinterlegt.
 
 Es gibt einen gemeinsamen Schlüssel für alle Aufrufer. Benutzerkonten und Rollen sind nicht vorgesehen.
+
+---
+
+## 13. Telemetrieaufnahme über MQTT
+
+### 13.1 Ablauf
+
+```text
+Gateway ──► Mosquitto ──► mqtt/client.py ──► services/telemetry.py ──► repositories/telemetry.py ──► TimescaleDB
+                          (paho-Thread)      (asyncio-Event-Loop)
+```
+
+1. Beim Start abonniert das Backend `gateways/+/telemetry` mit QoS 1. Das `+` steht für eine beliebige Gateway-ID. Nach einem Verbindungsabbruch wird das Abonnement automatisch erneuert.
+2. Der MQTT-Client läuft in einem eigenen Thread. `app/main.py` übergibt jede Nachricht mit `asyncio.run_coroutine_threadsafe` an die Event-Loop der Anwendung und öffnet dafür eine eigene Datenbank-Session.
+3. `TelemetryService` liest die Gateway-ID aus dem Topic, validiert die Nachricht und sucht das Gateway.
+4. `TelemetryRepository` speichert den Messwert und aktualisiert das Gateway in einer Transaktion.
+
+### 13.2 Nachrichtenformat
+Topic: `gateways/{gateway_id}/telemetry`, wobei `gateway_id` die UUID aus der REST-API ist, nicht die Seriennummer. Alle Felder sind Pflicht:
+
+| Feld | Typ | Gültiger Bereich |
+| :--- | :--- | :--- |
+| `timestamp` | ISO-8601-Zeitstempel | Höchstens 5 Minuten in der Zukunft; ohne Zeitzone gilt UTC |
+| `flow_temp_c` | Zahl | -20 bis 150 |
+| `return_temp_c` | Zahl | -20 bis 150 |
+| `outdoor_temp_c` | Zahl | -60 bis 70 |
+| `pressure_bar` | Zahl | 0 bis 20 |
+| `energy_kwh` | Zahl | ab 0 |
+| `is_active` | Boolean | `true` oder `false` |
+
+`NaN` und `Infinity` werden abgelehnt.
+
+### 13.3 Verhalten bei besonderen Nachrichten
+
+| Fall | Verhalten | Log-Stufe |
+| :--- | :--- | :--- |
+| Ungültiges JSON oder Werte außerhalb des Bereichs | Verworfen | `WARNING` |
+| Unbekanntes Gateway oder ungültige Gateway-ID | Verworfen | `WARNING` |
+| Gleicher Zeitstempel für dieselbe Anlage | Der erste Wert bleibt erhalten, das Duplikat wird ignoriert | `INFO` |
+| Älterer Zeitstempel (unsortiert) | Gespeichert, `last_seen_at` bleibt unverändert | – |
+
+Jede gültige Nachricht setzt das Gateway auf `online`. Die Rückstellung auf `offline` bei ausbleibenden Nachrichten folgt mit dem Heartbeat-Timeout in `fapi-7`.
+
+### 13.4 Speicherung
+`telemetry` ist eine Hypertable, die TimescaleDB nach `timestamp` in Chunks von 7 Tagen aufteilt. Der Primärschlüssel `(heating_system_id, timestamp)` sorgt zusammen mit `ON CONFLICT DO NOTHING` für die Idempotenz.
+
+Daraus folgt: Pro Anlage und Zeitstempel gibt es genau einen Messwert. Senden zwei Gateways derselben Anlage mit exakt gleichem Zeitstempel, wird nur der erste Wert gespeichert.
+
+### 13.5 Bekannte Grenzen
+- **Datenverlust bei Ausfällen:** Nachrichten, die während eines Stillstands der API oder eines Datenbankausfalls eintreffen, werden nicht nachgeholt. QoS 1 sichert nur die Übertragung zum Backend, nicht die Speicherung.
+- **Keine Gateway-Authentifizierung:** Der lokale Broker erlaubt anonymen Zugriff. Jeder Client mit Zugang zum Broker kann Messwerte für ein beliebiges Gateway senden.
+- **Keine Aufbewahrungsfrist:** Messwerte werden unbegrenzt gespeichert.
+
+### 13.6 Manuell testen
+Voraussetzung ist ein über die REST-API angelegtes Gateway, dessen `id` hier eingesetzt wird:
+
+```bash
+GATEWAY_ID="<id des Gateways>"
+docker compose exec -T mosquitto mosquitto_pub -q 1 -t "gateways/$GATEWAY_ID/telemetry" \
+  -m '{"timestamp":"2026-12-30T15:00:00Z","flow_temp_c":54.2,"return_temp_c":41.8,"outdoor_temp_c":3.5,"pressure_bar":1.6,"energy_kwh":2.4,"is_active":true}'
+
+docker compose exec -T timescaledb psql -U thermopilot -d thermopilot \
+  -c "SELECT * FROM telemetry ORDER BY timestamp DESC LIMIT 5"
+```
 
