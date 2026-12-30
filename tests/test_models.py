@@ -1,0 +1,24 @@
+import app.models  # noqa: F401
+from app.db.base import Base
+
+
+def test_all_expected_tables_are_registered() -> None:
+    expected = {"buildings", "heating_systems", "gateways", "alerts", "commands"}
+    assert expected == set(Base.metadata.tables.keys())
+
+
+def test_expected_relational_indexes_exist() -> None:
+    indexes = {index.name for table in Base.metadata.tables.values() for index in table.indexes}
+    expected_indexes = {
+        "ix_buildings_is_archived",
+        "ix_heating_systems_building_id",
+        "ix_heating_systems_system_type",
+        "ix_heating_systems_is_archived",
+        "ix_gateways_heating_system_id",
+        "ix_gateways_status",
+        "ix_alerts_heating_system_id_status",
+        "ix_alerts_heating_system_id_rule_code_status",
+        "ix_commands_heating_system_id_created_at",
+        "ix_commands_gateway_id_status",
+    }
+    assert expected_indexes.issubset(indexes)

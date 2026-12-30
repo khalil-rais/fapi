@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     mqtt_port: int = 1883
 
     readiness_timeout_seconds: float = 2.0
+    api_key: SecretStr = SecretStr("dev-api-key")
 
     @property
     def database_url(self) -> URL:

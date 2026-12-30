@@ -1,0 +1,19 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.core.security import require_api_key
+
+router = APIRouter(
+    prefix="/api/v1",
+    dependencies=[Depends(require_api_key)],
+)
+
+
+class ApiMetaResponse(BaseModel):
+    service: str = "ThermoPilot"
+    api_version: str = "v1"
+
+
+@router.get("/meta", tags=["meta"], summary="Basis-Metadaten der versionierten API")
+async def api_meta() -> ApiMetaResponse:
+    return ApiMetaResponse()
