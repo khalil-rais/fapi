@@ -11,6 +11,14 @@ Ein fokussierter Backend-Service, der Live-Sensordaten von simulierten Gateways 
 
 ---
 
+## Begriffsdefinitionen
+
+- **Gebäude (`Building`):** Eine physische Immobilie (z. B. Wohngebäude, Gewerbeobjekt oder Liegenschaft) mit Stammdaten wie Name, Adresse, Ort und Postleitzahl. Ein Gebäude bildet die oberste organisatorische Einheit und kann eine oder mehrere Heizungsanlagen enthalten.
+- **Heizungsanlage (`HeatingSystem`):** Die technische Wärmeerzeugungsanlage innerhalb eines Gebäudes (z. B. Gaszentralheizung `gas`, Wärmepumpe `heat_pump`, Fernwärmestation `district_heating` oder Hybridanlage `hybrid`). Sie besitzt technische Merkmale wie Nennleistung, Standort im Gebäude (z. B. Heizungsraum Nord) und Vorlauf-Solltemperatur. Auf Ebene der Heizungsanlage werden Telemetriedaten ausgewertet, Störungen erkannt und Optimierungen gesteuert.
+- **IoT-Gateway (`Gateway`):** Ein im Heizungsraum installiertes Hardware- oder Kommunikationsgerät mit eindeutiger Seriennummer und Firmware-Version, das eine Heizungsanlage mit dem ThermoPilot-Backend verbindet. Es erfasst Live-Messwerte der Anlage, sendet diese per MQTT an das Backend und nimmt im Gegenzug Fernoptimierungsbefehle entgegen und bestätigt deren Ausführung.
+
+---
+
 ## 1. Anlagen- und Gateway-Verwaltung (REST + PostgreSQL)
 
 - **FR-1.1 Gebäude- und Heizungsanlagen-CRUD:** Gebäude und Heizungsanlagen anlegen, aktualisieren, auflisten und archivieren. Metadaten umfassen den Anlagentyp (`gas`, `heat_pump`, `district_heating`, `hybrid`), die Nennleistung und den Standort.
