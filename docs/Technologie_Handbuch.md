@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`  
 
 ---
 
@@ -20,8 +20,9 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
+> - **`fapi-4`:** Anlagen- und Gateway-Verwaltung (CRUD, Archivierung, Filter, Paginierung sowie Unit- und Integrationstests)
 >
-> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Fachliche Endpunkte, Telemetrieverarbeitung, Alarmierung und Befehlsversand folgen ab `fapi-4` (siehe `Umsetzungsschritte.md`).
+> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Telemetrieverarbeitung, Analysen, Alarmierung und Befehlsversand folgen ab `fapi-5` (siehe `Umsetzungsschritte.md`).
 
 ---
 
@@ -138,21 +139,49 @@ Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erla
 
 ```text
 app/
-├── main.py            Anwendungsfabrik, Auf- und Abbau der Verbindungen
-├── api/               HTTP-Endpunkte und Antwortmodelle
-│   └── v1/            Versionierte, geschützte API
-├── services/          Geschäftslogik
-├── repositories/      Datenbankzugriffe
+├── main.py            Anwendungsfabrik, Exception-Handler, Auf- und Abbau der Verbindungen
+├── api/               HTTP-Endpunkte
+│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, meta)
+├── schemas/           Pydantic-Modelle für Request-Validierung und Response-Serialisierung
+├── services/          Geschäftslogik, fachliche Prüfungen und Domänen-Exceptions
+├── repositories/      Datenbankzugriffe (SQLAlchemy-Abfragen und Transaktionen)
 ├── models/            SQLAlchemy-Modelle und Enums
 ├── db/                Deklarative Basis und Datenbank-Sessions
 ├── mqtt/              MQTT-Client
 └── core/              Konfiguration, Logging und Authentifizierung
 alembic/versions/      Datenbankmigrationen
 docker/mosquitto/      Broker-Konfiguration
-tests/                 Unit-Tests
+tests/                 Unit- und Integrationstests
 ```
 
-Die Aufrufrichtung ist `api` → `services` → `repositories` bzw. `mqtt`. Die Geschäftslogik kennt kein HTTP und lässt sich ohne laufende Infrastruktur testen.
+### 7.1 Zusammenspiel von `api/`, `schemas/`, `services/` und `repositories/`
+
+Jede HTTP-Anfrage durchläuft vier klar getrennte Schichten:
+
+```text
+HTTP Request
+   │
+   ▼
+[api/]           Nimmt Request entgegen, prüft Query-/Pfadparameter und Auth
+   │  (validiert über schemas/*Create / *Update)
+   ▼
+[services/]      Prüft Geschäftsregeln (z. B. Existenz von Gebäude/Anlage, doppelte Seriennummer)
+   │  (ruft über Protocol-Schnittstellen auf)
+   ▼
+[repositories/]  Führt SQLAlchemy-Abfragen (SELECT, INSERT, UPDATE, Filter, Paginierung) aus
+   │  (arbeitet mit models/*)
+   ▼
+TimescaleDB
+   │
+   ▼
+[api/]           Wandelt SQLAlchemy-Modelle über schemas/*Read (inkl. PaginatedResponse) in JSON um
+```
+
+**Aufgaben der einzelnen Ordner:**
+- **`schemas/` (Datenvertrag nach außen):** Enthält Pydantic-Modelle (`*Create`, `*Update`, `*Read`, `PaginatedResponse[T]`). Sie trennen das externe API-Format strikt vom internen Datenbankmodell (`models/`), validieren Eingaben (z. B. `nominal_power_kw > 0`) und steuern die JSON-Ausgabe.
+- **`api/` (HTTP-Schicht):** Definiert Routen, Statuscodes (`201`, `200`, `404`, `409`), Query-Filter (`limit`, `offset`, `city`, `system_type`, `status`) und verdrahtet die Dependencies (`get_db_session` → Repository → Service). Sie enthält keine Datenbankabfragen und keine Geschäftslogik.
+- **`services/` (Geschäftslogik):** Kapselt fachliche Regeln, z. B. dass eine Heizungsanlage nur für ein existierendes Gebäude angelegt werden darf oder dass eine Gateway-Seriennummer eindeutig sein muss. Bei Verstößen werden fachliche Exceptions (`NotFoundError`, `ConflictError`) ausgelöst, die `app/main.py` zentral auf HTTP `404` bzw. `409` abbildet. Services arbeiten gegen `Protocol`-Schnittstellen statt direkt gegen SQLAlchemy-Sessions – dadurch lassen sie sich in Unit-Tests mit einfachen In-Memory-Attrappen ohne laufende Datenbank testen.
+- **`repositories/` (Persistenzschicht):** Kapselt alle SQLAlchemy-Operationen (`create`, `get`, `list`, `update`) auf einer `AsyncSession`. Nur diese Schicht kennt SQL-Filter (`WHERE`, `ILIKE`, `LIMIT`/`OFFSET`) und `commit()`/`refresh()`.
 
 ---
 
@@ -314,8 +343,13 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | Endpunkt | API-Key nötig | Zweck |
 | :--- | :--- | :--- |
 | `GET /api/v1/meta` | Ja | Name des Dienstes und API-Version |
+| `POST /api/v1/buildings`, `GET /api/v1/buildings`, `GET/PATCH /api/v1/buildings/{id}`, `POST /api/v1/buildings/{id}/archive` | Ja | Gebäude-CRUD, Filter (`city`, `is_archived`), Paginierung und Archivierung |
+| `POST /api/v1/heating-systems`, `GET /api/v1/heating-systems`, `GET/PATCH /api/v1/heating-systems/{id}`, `POST /api/v1/heating-systems/{id}/archive` | Ja | Heizungsanlagen-CRUD, Filter (`building_id`, `system_type`, `is_archived`), Paginierung und Archivierung |
+| `POST /api/v1/gateways`, `GET /api/v1/gateways`, `GET/PATCH /api/v1/gateways/{id}` | Ja | Gateway-Provisionierung, Status-/Firmware-Updates, Filter (`heating_system_id`, `status`) und Paginierung |
 | `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
+
+Listen-Endpunkte liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
 
 ### 12.2 API-Key
 Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
