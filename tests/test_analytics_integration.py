@@ -80,13 +80,25 @@ async def test_analytics_time_bucket_and_efficiency_against_timescaledb() -> Non
                     Telemetry(
                         heating_system_id=system_id,
                         gateway_id=gateway_id,
-                        timestamp=datetime(2026, 12, 30, 10, 40, tzinfo=UTC),
+                        timestamp=datetime(2026, 12, 30, 10, 22, tzinfo=UTC),
                         flow_temp_c=50.0,
                         return_temp_c=45.0,
                         outdoor_temp_c=2.0,
                         pressure_bar=1.8,
                         energy_kwh=5.0,
                         is_active=False,
+                    ),
+                    # Genau auf der Obergrenze: zählt erst zum nächsten Zeitraum.
+                    Telemetry(
+                        heating_system_id=system_id,
+                        gateway_id=gateway_id,
+                        timestamp=datetime(2026, 12, 30, 11, 0, tzinfo=UTC),
+                        flow_temp_c=90.0,
+                        return_temp_c=45.0,
+                        outdoor_temp_c=2.0,
+                        pressure_bar=1.8,
+                        energy_kwh=7.0,
+                        is_active=True,
                     ),
                 ]
             )
@@ -117,9 +129,19 @@ async def test_analytics_time_bucket_and_efficiency_against_timescaledb() -> Non
             assert eff.status_code == 200
             data = eff.json()
             assert data["avg_delta_t_c"] == 10.0
-            assert data["runtime_hours"] == 0.5
+            # Aktiv von 10:10 bis 10:22; Zeiten ohne Messwerte zählen nicht.
+            assert data["runtime_hours"] == 0.2
             assert data["total_energy_kwh"] == 10.0
             assert data["estimated_co2_kg"] == 2.01
+
+            # Ein einzelner Messwert ohne Nachfolger ergibt keine Laufzeit.
+            next_hour = client.get(
+                f"/api/v1/heating-systems/{system_id}/efficiency",
+                headers=headers,
+                params={"from": "2026-12-30T11:00:00Z", "to": "2026-12-30T12:00:00Z"},
+            ).json()
+            assert next_hour["total_energy_kwh"] == 7.0
+            assert next_hour["runtime_hours"] == 0.0
     finally:
         async with engine.begin() as conn:
             await conn.execute(delete(Building).where(Building.id == building_id))

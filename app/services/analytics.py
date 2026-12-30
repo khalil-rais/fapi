@@ -90,10 +90,6 @@ class AnalyticsService:
             from_ts=from_ts,
             to_ts=to_ts,
         )
-        elapsed_hours = (to_ts - from_ts).total_seconds() / 3600.0
-        runtime_hours = (
-            (agg.active_samples / agg.sample_count) * elapsed_hours if agg.sample_count > 0 else 0.0
-        )
         factor = EMISSION_FACTORS_KG_PER_KWH[system.system_type]
         estimated_co2_kg = agg.total_energy_kwh * factor
 
@@ -104,7 +100,7 @@ class AnalyticsService:
             to_ts=to_ts,
             sample_count=agg.sample_count,
             avg_delta_t_c=round(agg.avg_delta_t_c, 2) if agg.avg_delta_t_c is not None else None,
-            runtime_hours=round(runtime_hours, 2),
+            runtime_hours=round(agg.runtime_hours, 2),
             total_energy_kwh=round(agg.total_energy_kwh, 3),
             emission_factor_kg_per_kwh=factor,
             estimated_co2_kg=round(estimated_co2_kg, 3),

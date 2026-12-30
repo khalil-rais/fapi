@@ -13,11 +13,14 @@ INTERVAL_TO_TIMEDELTA: dict[str, timedelta] = {
     "1d": timedelta(days=1),
 }
 
+# Größere Lücken gelten als Datenausfall und zählen nicht zur Laufzeit.
+MAX_SAMPLE_GAP = timedelta(minutes=15)
+
 
 @dataclass(frozen=True)
 class EfficiencyAggregates:
     sample_count: int
-    active_samples: int
+    runtime_hours: float
     avg_delta_t_c: float | None
     total_energy_kwh: float
 
@@ -49,7 +52,7 @@ class AnalyticsRepository:
                 FROM telemetry
                 WHERE heating_system_id = :system_id
                   AND timestamp >= :from_ts
-                  AND timestamp <= :to_ts
+                  AND timestamp < :to_ts
                 ORDER BY timestamp ASC
                 """
             )
@@ -73,7 +76,7 @@ class AnalyticsRepository:
                 FROM telemetry
                 WHERE heating_system_id = :system_id
                   AND timestamp >= :from_ts
-                  AND timestamp <= :to_ts
+                  AND timestamp < :to_ts
                 GROUP BY bucket
                 ORDER BY bucket ASC
                 """
@@ -109,22 +112,39 @@ class AnalyticsRepository:
     ) -> EfficiencyAggregates:
         stmt = text(
             """
+            WITH samples AS (
+                -- Jeder Messwert gilt bis zum nächsten, auch wenn dieser hinter to_ts liegt.
+                SELECT *, LEAD(timestamp) OVER (ORDER BY timestamp) AS next_timestamp
+                FROM telemetry
+                WHERE heating_system_id = :system_id
+                  AND timestamp >= :from_ts
+                  AND timestamp < :lookahead_ts
+            )
             SELECT
                 COUNT(*) AS sample_count,
-                COALESCE(SUM(CASE WHEN is_active THEN 1 ELSE 0 END), 0) AS active_samples,
+                COALESCE(
+                    EXTRACT(EPOCH FROM SUM(LEAST(next_timestamp, :to_ts) - timestamp) FILTER (
+                        WHERE is_active AND next_timestamp - timestamp <= :max_gap
+                    )) / 3600.0,
+                    0.0
+                ) AS runtime_hours,
                 AVG(flow_temp_c - return_temp_c) AS avg_delta_t_c,
                 COALESCE(SUM(energy_kwh), 0.0) AS total_energy_kwh
-            FROM telemetry
-            WHERE heating_system_id = :system_id
-              AND timestamp >= :from_ts
-              AND timestamp <= :to_ts
+            FROM samples
+            WHERE timestamp < :to_ts
             """
         )
         row = (
             (
                 await self._session.execute(
                     stmt,
-                    {"system_id": heating_system_id, "from_ts": from_ts, "to_ts": to_ts},
+                    {
+                        "system_id": heating_system_id,
+                        "from_ts": from_ts,
+                        "to_ts": to_ts,
+                        "lookahead_ts": to_ts + MAX_SAMPLE_GAP,
+                        "max_gap": MAX_SAMPLE_GAP,
+                    },
                 )
             )
             .mappings()
@@ -133,7 +153,7 @@ class AnalyticsRepository:
         avg_dt = row["avg_delta_t_c"]
         return EfficiencyAggregates(
             sample_count=int(row["sample_count"]),
-            active_samples=int(row["active_samples"]),
+            runtime_hours=float(row["runtime_hours"]),
             avg_delta_t_c=float(avg_dt) if avg_dt is not None else None,
             total_energy_kwh=float(row["total_energy_kwh"]),
         )

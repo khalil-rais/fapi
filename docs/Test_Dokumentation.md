@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-5` (21 automatisierte Tests in 8 Testdateien)
+**Stand:** `fapi-2` bis `fapi-6` (28 automatisierte Tests in 10 Testdateien)
 
 ---
 
@@ -30,6 +30,8 @@ uv run pytest -v
 | **FR-2.1** | MQTT-Telemetrie-Subscription & Topic-Zuordnung | `tests/test_telemetry_unit.py`, `tests/test_telemetry_integration.py` | Unit, Integration |
 | **FR-2.2** | Pydantic-Validierung, Fehlerrobustheit & Idempotenz | `tests/test_telemetry_unit.py`, `tests/test_telemetry_integration.py` | Unit, Integration |
 | **FR-2.3** | TimescaleDB-Hypertable & Index `(heating_system_id, timestamp DESC)` | `tests/test_models.py`, `tests/test_telemetry_integration.py` | Unit, Integration |
+| **FR-3.1** | Zeitgruppierte Telemetrie-Abfragen | `tests/test_analytics_unit.py`, `tests/test_analytics_integration.py` | Unit, Integration |
+| **FR-3.2** | Effizienzkennzahlen & CO₂-Schätzung | `tests/test_analytics_unit.py`, `tests/test_analytics_integration.py` | Unit, Integration |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `tests/test_models.py` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `tests/test_api_v1.py` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `tests/test_health.py`, `tests/test_logging.py` | Unit |
@@ -77,9 +79,19 @@ Prüft die MQTT-Telemetrieverarbeitung im `TelemetryService`:
 ### 3.8 `tests/test_telemetry_integration.py` (1 Test – FR-2.1, FR-2.2, FR-2.3)
 - `test_telemetry_hypertable_and_idempotent_ingestion`: Prüft direkt in `timescaledb_information.hypertables`, dass `telemetry` als Hypertable angelegt ist, testet das idempotente Einfügen über `ON CONFLICT DO NOTHING` in PostgreSQL (2 identische Nachrichten → genau 1 Datensatz) und verifiziert, dass `gateway.status` auf `online` und `last_seen_at` gesetzt wurden.
 
+### 3.9 `tests/test_analytics_unit.py` (6 Tests – FR-3.1, FR-3.2)
+Prüft Endpunkte und `AnalyticsService` mit einem Fake-Repository:
+- `test_telemetry_series_and_range_validation`: Antwortformat, `422` bei vertauschtem Zeitraum, Zeitangaben ohne Zeitzone als UTC und `404` bei unbekannter Anlage.
+- `test_efficiency_kpis_for_each_system_type` (4 parametrisierte Fälle): Kennzahlen und CO₂-Berechnung für jeden Anlagentyp.
+- `test_efficiency_handles_empty_telemetry`: Ein Zeitraum ohne Messwerte liefert `null` bzw. `0` statt eines Fehlers.
+
+### 3.10 `tests/test_analytics_integration.py` (1 Test – FR-3.1, FR-3.2)
+- `test_analytics_time_bucket_and_efficiency_against_timescaledb`: Prüft die SQL-Berechnungen mit festen Testdaten: Gruppierung mit `time_bucket` (`1h`), ΔT, Energie, CO₂ und Laufzeit. Ein Messwert genau auf der Obergrenze zählt erst zum nächsten Zeitraum, und Datenlücken zählen nicht zur Laufzeit.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **MQTT-Broker-Strecke:** Die Integrationstests rufen `TelemetryService` direkt gegen TimescaleDB auf. Der physische Nachrichtenweg über Eclipse Mosquitto wird aktuell manuell verifiziert (siehe `docs/Technologie_Handbuch.md`, Kapitel 13.6).
-- **Noch offene Anforderungen (`fapi-6` bis `fapi-10`):** Tests für Betriebsanalysen & CO₂-Berichte (FR-3), Fehlererkennung & Alarme (FR-4), Fernoptimierungsbefehle (FR-5) sowie den Gateway-Simulator (FR-6) werden in den jeweiligen Folgetickets ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.
+- **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist nur `1h`.
+- **Noch offene Anforderungen (`fapi-7` bis `fapi-10`):** Tests für Fehlererkennung & Alarme (FR-4), Fernoptimierungsbefehle (FR-5) sowie den Gateway-Simulator (FR-6) werden in den jeweiligen Folgetickets ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.

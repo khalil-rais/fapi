@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,12 +24,18 @@ def get_analytics_service(
     return AnalyticsService(AnalyticsRepository(session), HeatingSystemRepository(session))
 
 
-def _validate_range(from_ts: datetime, to_ts: datetime) -> None:
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _normalize_range(from_ts: datetime, to_ts: datetime) -> tuple[datetime, datetime]:
+    from_ts, to_ts = _as_utc(from_ts), _as_utc(to_ts)
     if from_ts >= to_ts:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Parameter 'from' muss vor 'to' liegen.",
         )
+    return from_ts, to_ts
 
 
 @router.get(
@@ -44,7 +50,7 @@ async def get_telemetry_series(
     to_ts: Annotated[datetime, Query(alias="to")],
     interval: Annotated[TelemetryInterval, Query()] = "1h",
 ) -> TelemetrySeriesResponse:
-    _validate_range(from_ts, to_ts)
+    from_ts, to_ts = _normalize_range(from_ts, to_ts)
     return await service.get_telemetry_series(
         heating_system_id=system_id, from_ts=from_ts, to_ts=to_ts, interval=interval
     )
@@ -61,7 +67,7 @@ async def get_efficiency_report(
     from_ts: Annotated[datetime, Query(alias="from")],
     to_ts: Annotated[datetime, Query(alias="to")],
 ) -> EfficiencyReportResponse:
-    _validate_range(from_ts, to_ts)
+    from_ts, to_ts = _normalize_range(from_ts, to_ts)
     return await service.get_efficiency_report(
         heating_system_id=system_id, from_ts=from_ts, to_ts=to_ts
     )

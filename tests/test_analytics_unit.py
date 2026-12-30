@@ -35,7 +35,7 @@ class FakeAnalyticsRepo:
     ) -> None:
         self._buckets = buckets or []
         self._aggregates = aggregates or EfficiencyAggregates(
-            sample_count=0, active_samples=0, avg_delta_t_c=None, total_energy_kwh=0.0
+            sample_count=0, runtime_hours=0.0, avg_delta_t_c=None, total_energy_kwh=0.0
         )
 
     async def get_telemetry_series(
@@ -120,6 +120,15 @@ def test_telemetry_series_and_range_validation() -> None:
     )
     assert bad_range.status_code == 422
 
+    # Angaben ohne Zeitzone gelten als UTC, auch gemischt
+    mixed = client.get(
+        f"/api/v1/heating-systems/{system.id}/telemetry",
+        headers=HEADERS,
+        params={"from": "2026-12-30T12:00:00", "to": "2026-12-30T14:00:00Z"},
+    )
+    assert mixed.status_code == 200
+    assert mixed.json()["from_ts"] == "2026-12-30T12:00:00Z"
+
     # unbekannte Anlage -> 404
     missing = client.get(
         f"/api/v1/heating-systems/{uuid.uuid4()}/telemetry",
@@ -133,7 +142,7 @@ def test_telemetry_series_and_range_validation() -> None:
 def test_efficiency_kpis_for_each_system_type(system_type: SystemType) -> None:
     system = _make_system(system_type)
     agg = EfficiencyAggregates(
-        sample_count=4, active_samples=3, avg_delta_t_c=12.5, total_energy_kwh=100.0
+        sample_count=4, runtime_hours=3.0, avg_delta_t_c=12.5, total_energy_kwh=100.0
     )
     client = _make_client(system, aggregates=agg)
 
