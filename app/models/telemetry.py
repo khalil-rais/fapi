@@ -18,6 +18,8 @@ class Telemetry(Base):
             "heating_system_id",
             desc("timestamp"),
         ),
+        # Legt create_hypertable() selbst an; hier deklariert, damit Autogenerate ihn nicht löscht.
+        Index("telemetry_timestamp_idx", desc("timestamp")),
     )
 
     heating_system_id: Mapped[uuid.UUID] = mapped_column(

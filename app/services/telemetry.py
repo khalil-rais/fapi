@@ -71,7 +71,7 @@ class TelemetryService:
                 "Duplicate telemetry ignored",
                 extra={
                     "gateway_id": str(gateway.id),
-                    "timestamp": payload.timestamp.isoformat(),
+                    "measured_at": payload.timestamp.isoformat(),
                 },
             )
         return inserted

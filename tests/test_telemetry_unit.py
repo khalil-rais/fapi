@@ -98,6 +98,10 @@ async def test_ingest_rejects_malformed_and_unknown_without_crashing() -> None:
 
     assert await service.ingest_mqtt_message(topic, b"{kaputtes json") is False
     assert await service.ingest_mqtt_message(topic, b'{"flow_temp_c": 999}') is False
+    infinite = _valid_payload(datetime.now(UTC)).replace(b"2.4", b"Infinity")
+    assert await service.ingest_mqtt_message(topic, infinite) is False
+    future = _valid_payload(datetime.now(UTC) + timedelta(hours=1))
+    assert await service.ingest_mqtt_message(topic, future) is False
     assert (
         await service.ingest_mqtt_message(
             f"gateways/{uuid.uuid4()}/telemetry", _valid_payload(datetime.now(UTC))
