@@ -23,10 +23,10 @@ class TelemetryEvaluator(Protocol):
     async def evaluate_telemetry(self, system_id: uuid.UUID, sample: TelemetryPayload) -> None: ...
 
 
-def parse_gateway_id(topic: str) -> uuid.UUID | None:
-    """Extrahiert gateway_id aus `gateways/{gateway_id}/telemetry`."""
-    parts = topic.split("/")
-    if len(parts) != 3 or parts[0] != "gateways" or parts[2] != "telemetry":
+def parse_gateway_id(topic: str, suffix: str = "telemetry") -> uuid.UUID | None:
+    """Extrahiert gateway_id aus `gateways/{gateway_id}/{suffix}`."""
+    parts = topic.split("/", 2)
+    if len(parts) != 3 or parts[0] != "gateways" or parts[2] != suffix:
         return None
     try:
         return uuid.UUID(parts[1])

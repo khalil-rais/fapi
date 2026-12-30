@@ -6,6 +6,7 @@ from app.models.enums import (
     AlertSeverity,
     AlertStatus,
     CommandStatus,
+    CommandType,
     GatewayStatus,
     SystemType,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "Building",
     "Command",
     "CommandStatus",
+    "CommandType",
     "Gateway",
     "GatewayStatus",
     "HeatingSystem",

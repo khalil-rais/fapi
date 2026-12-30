@@ -1,5 +1,7 @@
+import asyncio
 import logging
 from collections.abc import Callable
+from enum import Enum, auto
 from typing import Any
 
 import paho.mqtt.client as mqtt
@@ -10,6 +12,15 @@ from paho.mqtt.reasoncodes import ReasonCode
 logger = logging.getLogger(__name__)
 
 MessageCallback = Callable[[str, bytes], None]
+
+PUBLISH_TIMEOUT_SECONDS = 5.0
+
+
+class PublishResult(Enum):
+    CONFIRMED = auto()
+    # paho hält die Nachricht vor und sendet sie eventuell erst nach einem Reconnect.
+    UNCONFIRMED = auto()
+    REJECTED = auto()
 
 
 class MqttClient:
@@ -39,6 +50,20 @@ class MqttClient:
     def stop(self) -> None:
         self._client.disconnect()
         self._client.loop_stop()
+
+    async def publish(self, topic: str, payload: bytes) -> PublishResult:
+        """Sendet mit QoS 1 und wartet auf die Empfangsbestätigung des Brokers."""
+        # Ohne Verbindung würde paho puffern und einen veralteten Befehl später zustellen.
+        if not self._client.is_connected():
+            return PublishResult.REJECTED
+        info = self._client.publish(topic, payload, qos=1)
+        try:
+            await asyncio.to_thread(info.wait_for_publish, PUBLISH_TIMEOUT_SECONDS)
+        except ValueError:  # Ausgangspuffer voll, Nachricht wurde nicht übernommen
+            return PublishResult.REJECTED
+        except RuntimeError:  # Verbindung während des Sendens verloren
+            return PublishResult.UNCONFIRMED
+        return PublishResult.CONFIRMED if info.is_published() else PublishResult.UNCONFIRMED
 
     def is_connected(self) -> bool:
         return self._client.is_connected()

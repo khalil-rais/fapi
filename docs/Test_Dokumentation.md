@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-7` (32 Testfälle `TC-001` bis `TC-032`, 44 ausgeführte Durchläufe in 12 Testdateien)
+**Stand:** `fapi-2` bis `fapi-8` (40 Testfälle `TC-001` bis `TC-040`, 59 ausgeführte Durchläufe in 14 Testdateien)
 
 ---
 
@@ -38,13 +38,15 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-3.2** | Effizienzkennzahlen & CO₂-Schätzung | `TC-021`, `TC-022`, `TC-023` | Unit, Integration |
 | **FR-4.1** | Störungsregeln (Druck, Vorlauf, Gateway-Timeout) | `TC-024`–`TC-031` | Unit, Integration |
 | **FR-4.2** | Alarm-Lebenszyklus, Deduplizierung, Bestätigung | `TC-028`–`TC-032` | Integration |
+| **FR-5.1** | Befehlsversand über REST und MQTT | `TC-033`–`TC-036`, `TC-040` | Unit, Integration |
+| **FR-5.2** | Befehlsverfolgung, Bestätigung, Audit-Log | `TC-034`, `TC-035`, `TC-037`–`TC-040` | Unit, Integration |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-032`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-040`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -102,10 +104,22 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 - **`TC-031`** (`test_gateway_timeout_lifecycle`): Gateway wird `offline`, ein Alarm entsteht und löst sich bei neuer Telemetrie auf.
 - **`TC-032`** (`test_alert_api_list_and_acknowledge`): Filter, gespeicherte und wiederholte Bestätigung, `409` bei aufgelösten und `404` bei unbekannten Alarmen.
 
+### 3.13 `tests/test_commands_unit.py` (FR-5.1, FR-5.2)
+- **`TC-033`** (`test_invalid_commands_are_rejected`, 8 parametrisierte Fälle): Grenzwerte, `NaN`, unbekannte Felder und Typen, unvollständige oder widersprüchliche Nachtabsenkung.
+- **`TC-034`** (`test_command_is_logged_and_published`): Topic, Nachrichteninhalt, Audit-Eintrag und Status `sent`.
+- **`TC-035`** (`test_publish_problems_are_visible_in_audit_log`): Ohne Broker `failed`, bei unklarer Zustellung `pending`, keine Pufferung für später.
+- **`TC-036`** (`test_target_gateway_must_be_unambiguous`): Auswahl des Gateways, fremde, fehlende und mehrere Gateways, archivierte Anlage.
+- **`TC-037`** (`test_malformed_acks_are_rejected`): Ungültige Topics, Nachrichten und Statuswerte werden verworfen.
+
+### 3.14 `tests/test_commands_integration.py` (FR-5.1, FR-5.2, FR-4.1)
+- **`TC-038`** (`test_ack_transitions_and_target_update`): Nur die erste Antwort des richtigen Gateways zählt; verspätete Bestätigungen überschreiben keinen neueren Sollwert.
+- **`TC-039`** (`test_raised_target_restarts_flow_temp_grace`): Nach einer Sollwerterhöhung beginnt die Karenzzeit der Vorlauf-Regel neu.
+- **`TC-040`** (`test_command_roundtrip_over_broker`): REST → Mosquitto → simuliertes Gateway → Antwort → Audit-Log, für `acknowledged` und `failed`. Wird ohne Mosquitto übersprungen.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
-- **MQTT-Broker-Strecke:** Die Integrationstests rufen `TelemetryService` direkt gegen TimescaleDB auf. Der physische Nachrichtenweg über Eclipse Mosquitto wird aktuell manuell verifiziert (siehe `docs/Technologie_Handbuch.md`, Kapitel 13.6).
+- **MQTT-Broker-Strecke:** Für Befehle ist der Weg über Eclipse Mosquitto automatisiert getestet (`TC-040`). Die Telemetrie-Tests rufen `TelemetryService` direkt auf, ihr Nachrichtenweg wird manuell verifiziert (siehe `docs/Technologie_Handbuch.md`, Kapitel 13.6).
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
-- **Noch offene Anforderungen (`fapi-8` bis `fapi-10`):** Tests für Fernoptimierungsbefehle (FR-5) sowie den Gateway-Simulator (FR-6) werden in den jeweiligen Folgetickets ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.
+- **Noch offene Anforderungen (`fapi-9` und `fapi-10`):** Tests für den Gateway-Simulator (FR-6) werden in `fapi-9` ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.
