@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`  
+**Ticket:** `fapi-2`, `fapi-3`  
 
 ---
 
@@ -208,3 +208,40 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run mypy` | Typprüfung (strict) |
 
 Die Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
+
+---
+
+## 11. Datenbankzugriff und Schema-Migrationen (SQLAlchemy & Alembic)
+
+Ab `fapi-3` werden das relationale Datenbankschema und die Datenbankschicht mit **SQLAlchemy** und **Alembic** umgesetzt.
+
+### 11.1 SQLAlchemy
+**SQLAlchemy** ist die Datenbankbibliothek für den Zugriff aus Python auf PostgreSQL bzw. TimescaleDB. Sie besteht aus zwei aufeinander aufbauenden Ebenen:
+
+- **Core:** Eine SQL-Schicht, die Tabellen und Abfragen als Python-Objekte abbildet und daraus typsicheres SQL erzeugt.
+- **ORM (Object-Relational Mapper):** Bildet Python-Klassen auf Datenbanktabellen und einzelne Tabellenzeilen auf Python-Objekte ab.
+
+**Rolle in ThermoPilot:**
+- **Single Source of Truth:** Die Python-Modelle definieren Tabellen, Spalten, Beziehungen und Indizes zentral.
+- **Asynchroner Betrieb:** Über `sqlalchemy[asyncio]` und den Treiber `asyncpg` laufen Datenbankzugriffe nicht blockierend und passen zur asynchronen FastAPI-Architektur.
+- **Sicherheit & Wartbarkeit:** Abfragen werden parametrisiert ausgeführt (Schutz vor SQL-Injection); der Zugriff bleibt in `app/repositories/` gekapselt.
+
+### 11.2 Alembic
+**Alembic** ist das offizielle **Datenbank-Migrationswerkzeug für SQLAlchemy** – vergleichbar mit einer Versionskontrolle für das Datenbankschema.
+
+**Aufbau im Projekt:**
+- **`alembic.ini` & `alembic/env.py`:** Verbinden Alembic über `Settings` mit der Datenbank und lesen `Base.metadata` aus den SQLAlchemy-Modellen.
+- **`alembic/versions/`:** Enthält jede Schema-Änderung als eigene Python-Datei mit `upgrade()` (Änderung anwenden) und `downgrade()` (Änderung rückgängig machen).
+- **Tabelle `alembic_version`:** Speichert in der Datenbank die ID der zuletzt angewendeten Migration.
+
+**Typischer Ablauf:**
+1. SQLAlchemy-Modelle anlegen oder anpassen.
+2. Migration erzeugen: `uv run alembic revision --autogenerate -m "beschreibung"`
+3. Generierte Datei prüfen (TimescaleDB-spezifische Befehle wie `create_hypertable(...)` ab `fapi-5` werden per `op.execute(...)` ergänzt).
+4. Migration anwenden: `uv run alembic upgrade head` (bzw. zurückrollen mit `uv run alembic downgrade -1`).
+
+### 11.3 Abgrenzung
+- **TimescaleDB** ist die Datenbank (PostgreSQL mit Zeitreihen-Erweiterung).
+- **SQLAlchemy** ist die Python-Bibliothek für Modelle und Datenbankzugriffe.
+- **Alembic** ist das Migrationswerkzeug, das auf den SQLAlchemy-Modellen aufsetzt und Schema-Änderungen reproduzierbar einspielt.
+
