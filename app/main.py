@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -13,9 +14,12 @@ from app.core.config import Settings
 from app.core.logging import configure_logging
 from app.db.session import create_session_factory
 from app.mqtt.client import MqttClient
+from app.repositories.alert import AlertRepository
 from app.repositories.health import HealthRepository
 from app.repositories.telemetry import TelemetryRepository
+from app.services.alert import AlertService
 from app.services.exceptions import ConflictError, NotFoundError
+from app.services.gateway_monitor import GatewayMonitor
 from app.services.health import HealthService
 from app.services.telemetry import TelemetryService
 
@@ -28,6 +32,7 @@ OPENAPI_TAGS = [
     {"name": "heating-systems", "description": "Verwaltung von Heizungsanlagen"},
     {"name": "gateways", "description": "Provisionierung und Status von IoT-Gateways"},
     {"name": "analytics", "description": "Zeitreihen-Abfragen, Effizienz- und CO₂-Berichte"},
+    {"name": "alerts", "description": "Störungsmeldungen und deren Bestätigung"},
 ]
 
 
@@ -44,7 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async def _handle_telemetry(topic: str, payload: bytes) -> None:
             async with session_factory() as session:
-                service = TelemetryService(TelemetryRepository(session))
+                service = TelemetryService(
+                    TelemetryRepository(session), AlertService(AlertRepository(session))
+                )
                 await service.ingest_mqtt_message(topic, payload)
 
         def _on_telemetry_message(topic: str, payload: bytes) -> None:
@@ -62,6 +69,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         mqtt_client.subscribe("gateways/+/telemetry", _on_telemetry_message)
 
+        gateway_timeout = timedelta(minutes=settings.gateway_timeout_minutes)
+
+        async def _check_gateways(now: datetime) -> None:
+            async with session_factory() as session:
+                await AlertService(AlertRepository(session)).check_gateways(now, gateway_timeout)
+
+        monitor = GatewayMonitor(_check_gateways, mqtt_client.is_connected, gateway_timeout)
+
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.mqtt_client = mqtt_client
@@ -69,9 +84,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             HealthRepository(engine), mqtt_client, settings.readiness_timeout_seconds
         )
         mqtt_client.start()
+        monitor_task = asyncio.create_task(monitor.run(settings.gateway_check_interval_seconds))
         try:
             yield
         finally:
+            monitor_task.cancel()
+            await asyncio.gather(monitor_task, return_exceptions=True)
             mqtt_client.stop()
             await engine.dispose()
 

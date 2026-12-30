@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-6` (23 Testfälle `TC-001` bis `TC-023`, 28 ausgeführte Durchläufe in 10 Testdateien)
+**Stand:** `fapi-2` bis `fapi-7` (32 Testfälle `TC-001` bis `TC-032`, 44 ausgeführte Durchläufe in 12 Testdateien)
 
 ---
 
@@ -14,7 +14,7 @@ Die Test-Suite trennt gezielt zwischen **Unit-Tests** und **Integrationstests**:
 - **Integrationstests (`tests/test_*_integration.py`):** Laufen gegen die echte **TimescaleDB**-Instanz (über `docker compose up`) und prüfen SQLAlchemy-Modelle, Alembic-Schema, `ON CONFLICT DO NOTHING`, Hypertables und `time_bucket`. Ist die Datenbank lokal nicht erreichbar, werden sie automatisch übersprungen (`pytest.skip`).
 
 **Test-IDs & Ausführung:**  
-Jeder Testfall trägt den Marker `@pytest.mark.test_id("TC-xxx")`. Über `tests/conftest.py` wird die ID bei der Ausgabe automatisch vorangestellt, und in `pyproject.toml` ist `-v` als Standard hinterlegt. Ein einfaches
+Jeder Testfall trägt den Marker `@pytest.mark.test_id("TC-xxx")`. Über `tests/conftest.py` steht die ID in der Ausgabe hinter dem Ergebnis (z. B. `PASSED [TC-001]`), und in `pyproject.toml` ist `-v` als Standard hinterlegt. Ein einfaches
 
 ```bash
 uv run pytest
@@ -36,13 +36,15 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-2.3** | TimescaleDB-Hypertable & Index `(heating_system_id, timestamp DESC)` | `TC-011`, `TC-012`, `TC-019` | Unit, Integration |
 | **FR-3.1** | Zeitgruppierte Telemetrie-Abfragen (`time_bucket`) | `TC-020`, `TC-023` | Unit, Integration |
 | **FR-3.2** | Effizienzkennzahlen & CO₂-Schätzung | `TC-021`, `TC-022`, `TC-023` | Unit, Integration |
+| **FR-4.1** | Störungsregeln (Druck, Vorlauf, Gateway-Timeout) | `TC-024`–`TC-031` | Unit, Integration |
+| **FR-4.2** | Alarm-Lebenszyklus, Deduplizierung, Bestätigung | `TC-028`–`TC-032` | Integration |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-023`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-032`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -87,10 +89,23 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 ### 3.10 `tests/test_analytics_integration.py` (FR-3.1, FR-3.2)
 - **`TC-023`** (`test_analytics_time_bucket_and_efficiency_against_timescaledb`): Prüft `time_bucket` (`1h`), ΔT, Energie, CO₂, Laufzeitberechnung (Lücken > 15 min zählen nicht) und halboffene Obergrenze (`< to`) gegen TimescaleDB.
 
+### 3.11 `tests/test_alerts_unit.py` (FR-4.1)
+- **`TC-024`** (`test_pressure_rule`, 4 parametrisierte Fälle): Grenzwerte 1,0 und 1,1 bar.
+- **`TC-025`** (`test_flow_temp_rule`, 5 parametrisierte Fälle): zu kalt, Aufheizphase, innerhalb der Toleranz, inaktiv, ohne Sollwert.
+- **`TC-026`** (`test_gateway_monitor_waits_until_backend_was_listening`): Nach Start und Broker-Ausfall wird erst nach einem vollen Timeout geprüft.
+- **`TC-027`** (`test_only_new_telemetry_is_evaluated`): Duplikate und ungültige Nachrichten werden nicht ausgewertet.
+
+### 3.12 `tests/test_alerts_integration.py` (FR-4.1, FR-4.2)
+- **`TC-028`** (`test_low_pressure_alert_lifecycle`): Genau ein Alarm bei wiederholter Störung, keine Auflösung durch ältere Messwerte, automatische Auflösung, neuer Alarm bei erneuter Störung.
+- **`TC-029`** (`test_concurrent_faults_open_a_single_alert`): Acht parallele Störungsmeldungen erzeugen einen Alarm.
+- **`TC-030`** (`test_flow_temp_alert_needs_uninterrupted_violation`): Alarm erst nach 15 Minuten ohne Unterbrechung, Auflösung erst bei erreichtem Sollwert.
+- **`TC-031`** (`test_gateway_timeout_lifecycle`): Gateway wird `offline`, ein Alarm entsteht und löst sich bei neuer Telemetrie auf.
+- **`TC-032`** (`test_alert_api_list_and_acknowledge`): Filter, gespeicherte und wiederholte Bestätigung, `409` bei aufgelösten und `404` bei unbekannten Alarmen.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **MQTT-Broker-Strecke:** Die Integrationstests rufen `TelemetryService` direkt gegen TimescaleDB auf. Der physische Nachrichtenweg über Eclipse Mosquitto wird aktuell manuell verifiziert (siehe `docs/Technologie_Handbuch.md`, Kapitel 13.6).
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
-- **Noch offene Anforderungen (`fapi-7` bis `fapi-10`):** Tests für Fehlererkennung & Alarme (FR-4), Fernoptimierungsbefehle (FR-5) sowie den Gateway-Simulator (FR-6) werden in den jeweiligen Folgetickets ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.
+- **Noch offene Anforderungen (`fapi-8` bis `fapi-10`):** Tests für Fernoptimierungsbefehle (FR-5) sowie den Gateway-Simulator (FR-6) werden in den jeweiligen Folgetickets ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.

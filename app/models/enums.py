@@ -18,6 +18,12 @@ class AlertSeverity(StrEnum):
     CRITICAL = "critical"
 
 
+class AlertRule(StrEnum):
+    LOW_PRESSURE = "low_pressure"
+    FLOW_TEMP_BELOW_TARGET = "flow_temp_below_target"
+    GATEWAY_TIMEOUT = "gateway_timeout"
+
+
 class AlertStatus(StrEnum):
     ACTIVE = "active"
     ACKNOWLEDGED = "acknowledged"
