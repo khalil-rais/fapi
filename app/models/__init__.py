@@ -10,6 +10,7 @@ from app.models.enums import (
 )
 from app.models.gateway import Gateway
 from app.models.heating_system import HeatingSystem
+from app.models.telemetry import Telemetry
 
 __all__ = [
     "Alert",
@@ -22,4 +23,5 @@ __all__ = [
     "GatewayStatus",
     "HeatingSystem",
     "SystemType",
+    "Telemetry",
 ]
