@@ -16,7 +16,10 @@ async def require_api_key(
     provided_key: Annotated[str | None, Depends(api_key_header)],
 ) -> str:
     expected_key: str = request.app.state.settings.api_key.get_secret_value()
-    if provided_key is None or not secrets.compare_digest(provided_key, expected_key):
+    # Als Bytes vergleichen: compare_digest akzeptiert bei Strings nur ASCII.
+    if provided_key is None or not secrets.compare_digest(
+        provided_key.encode(), expected_key.encode()
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Ungültiger oder fehlender API-Key.",

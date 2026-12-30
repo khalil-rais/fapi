@@ -16,7 +16,12 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Mit `fapi-2` sind das Grundgerüst, der Container-Stack, das JSON-Logging sowie `/health` und `/ready` umgesetzt (Kapitel 6 bis 10). Datenbankschema, `/api/v1/...`, Telemetrieverarbeitung, Alarme und Befehle folgen ab `fapi-3` (siehe `Umsetzungsschritte.md`).
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 12):
+>
+> - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
+> - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
+>
+> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Fachliche Endpunkte, Telemetrieverarbeitung, Alarmierung und Befehlsversand folgen ab `fapi-4` (siehe `Umsetzungsschritte.md`).
 
 ---
 
@@ -116,13 +121,16 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 | Befehl | Wirkung |
 | :--- | :--- |
 | `docker compose up -d --build --wait` | Stack bauen, starten und auf *healthy* warten |
+| `uv run alembic upgrade head` | Datenbankschema anlegen bzw. aktualisieren (siehe Kapitel 11) |
 | `docker compose ps` | Status der Services anzeigen |
 | `docker compose logs -f api` | Logs der API verfolgen |
 | `docker compose down` | Stack stoppen, Daten bleiben erhalten |
 | `docker compose down -v` | Stack stoppen und **alle Daten löschen** |
 
+**Wichtig:** Migrationen werden beim Start des Stacks nicht automatisch ausgeführt. Nach dem ersten Start, nach `docker compose down -v` und nach jeder neuen Migration ist `uv run alembic upgrade head` auf dem Host auszuführen. Das API-Image enthält die Alembic-Dateien nicht.
+
 ### 6.3 Sicherheitshinweis
-Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erlaubt anonymen Zugriff ohne TLS, und die Datenbank verwendet ein Standardpasswort. Die Ports sind deshalb ausschließlich an `127.0.0.1` gebunden.
+Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erlaubt anonymen Zugriff ohne TLS, und für Datenbankpasswort und API-Key gelten öffentlich bekannte Standardwerte. Die Ports sind deshalb ausschließlich an `127.0.0.1` gebunden.
 
 ---
 
@@ -132,10 +140,14 @@ Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erla
 app/
 ├── main.py            Anwendungsfabrik, Auf- und Abbau der Verbindungen
 ├── api/               HTTP-Endpunkte und Antwortmodelle
+│   └── v1/            Versionierte, geschützte API
 ├── services/          Geschäftslogik
 ├── repositories/      Datenbankzugriffe
+├── models/            SQLAlchemy-Modelle und Enums
+├── db/                Deklarative Basis und Datenbank-Sessions
 ├── mqtt/              MQTT-Client
-└── core/              Konfiguration und Logging
+└── core/              Konfiguration, Logging und Authentifizierung
+alembic/versions/      Datenbankmigrationen
 docker/mosquitto/      Broker-Konfiguration
 tests/                 Unit-Tests
 ```
@@ -159,6 +171,7 @@ Die Konfiguration erfolgt über Umgebungsvariablen oder eine lokale `.env`-Datei
 | `MQTT_HOST` | `localhost` | Broker-Host |
 | `MQTT_PORT` | `1883` | Broker-Port |
 | `READINESS_TIMEOUT_SECONDS` | `2` | Maximale Dauer der Datenbankprüfung in `/ready` |
+| `API_KEY` | `dev-api-key` | Schlüssel für `/api/v1`; außerhalb der lokalen Entwicklung zwingend ändern |
 
 Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:5432`, `mosquitto:1883`). `POSTGRES_PORT` und `MQTT_PORT` ändern dort nur den auf dem Host veröffentlichten Port.
 
@@ -206,6 +219,7 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run ruff check .` | Linting |
 | `uv run ruff format .` | Code formatieren |
 | `uv run mypy` | Typprüfung (strict) |
+| `uv run alembic check` | Prüfen, ob Modelle und Datenbankschema übereinstimmen (benötigt laufende Datenbank) |
 
 Die Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
 
@@ -213,7 +227,7 @@ Die Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen la
 
 ## 11. Datenbankzugriff und Schema-Migrationen (SQLAlchemy & Alembic)
 
-Ab `fapi-3` werden das relationale Datenbankschema und die Datenbankschicht mit **SQLAlchemy** und **Alembic** umgesetzt.
+Das relationale Datenbankschema und die Datenbankschicht sind mit **SQLAlchemy** und **Alembic** umgesetzt (`fapi-3`).
 
 ### 11.1 SQLAlchemy
 **SQLAlchemy** ist die Datenbankbibliothek für den Zugriff aus Python auf PostgreSQL bzw. TimescaleDB. Sie besteht aus zwei aufeinander aufbauenden Ebenen:
@@ -244,4 +258,77 @@ Ab `fapi-3` werden das relationale Datenbankschema und die Datenbankschicht mit 
 - **TimescaleDB** ist die Datenbank (PostgreSQL mit Zeitreihen-Erweiterung).
 - **SQLAlchemy** ist die Python-Bibliothek für Modelle und Datenbankzugriffe.
 - **Alembic** ist das Migrationswerkzeug, das auf den SQLAlchemy-Modellen aufsetzt und Schema-Änderungen reproduzierbar einspielt.
+
+### 11.4 Datenbankschema
+Die Migration `0001_initial_schema` legt fünf Tabellen an:
+
+| Tabelle | Inhalt | Verweist auf |
+| :--- | :--- | :--- |
+| `buildings` | Gebäude mit Adresse und Archivstatus | – |
+| `heating_systems` | Heizungsanlagen mit Typ, Nennleistung und Vorlauf-Solltemperatur | `buildings` |
+| `gateways` | IoT-Gateways mit eindeutiger Seriennummer, Status, Firmware und `last_seen_at` | `heating_systems` |
+| `alerts` | Alarme mit Regelcode, Schweregrad, Status und Zeitpunkten | `heating_systems` |
+| `commands` | Befehle mit JSONB-Payload, Status und Zeitpunkten | `heating_systems`, `gateways` |
+
+```text
+buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ── n commands
+                                    ├─ n alerts
+                                    └─ n commands
+```
+
+**Wertebereiche (PostgreSQL-Enums):**
+
+| Enum | Werte |
+| :--- | :--- |
+| `system_type` | `gas`, `heat_pump`, `district_heating`, `hybrid` |
+| `gateway_status` | `online`, `offline` |
+| `alert_severity` | `warning`, `critical` |
+| `alert_status` | `active`, `acknowledged`, `resolved` |
+| `command_status` | `pending`, `sent`, `acknowledged`, `failed` |
+
+**Konventionen:**
+- Primärschlüssel sind UUIDs, Zeitstempel werden mit Zeitzone gespeichert.
+- Namen von Constraints und Indizes folgen einem festen Schema (`pk_`, `fk_`, `uq_`, `ix_`), damit Migrationen sie eindeutig ansprechen können.
+- Standardwerte wie UUIDs, Zeitstempel und Anfangsstatus setzt SQLAlchemy, nicht die Datenbank. Bei direkten SQL-Inserts müssen sie angegeben werden.
+- Fremdschlüssel verwenden `ON DELETE CASCADE`: Das Löschen eines Gebäudes entfernt auch alle zugehörigen Anlagen, Gateways, Alarme und Befehle. Für den Normalfall ist deshalb die Archivierung über `is_archived` vorgesehen.
+
+**Indizes:**
+
+| Tabelle | Indizierte Spalten |
+| :--- | :--- |
+| `buildings` | `is_archived` |
+| `heating_systems` | `building_id`; `system_type`; `is_archived` |
+| `gateways` | `heating_system_id`; `status`; `serial_number` (eindeutig) |
+| `alerts` | `(heating_system_id, status)`; `(heating_system_id, rule_code, status)` |
+| `commands` | `(heating_system_id, created_at)`; `(gateway_id, status)` |
+
+### 11.5 Datenbank-Sessions
+Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über die Dependency `get_db_session` (`app/db/session.py`) eine eigene Session pro Anfrage. Sie wird am Ende automatisch geschlossen, ein `commit()` muss jedoch explizit erfolgen.
+
+---
+
+## 12. Versionierte API und Authentifizierung
+
+### 12.1 Endpunkte
+
+| Endpunkt | API-Key nötig | Zweck |
+| :--- | :--- | :--- |
+| `GET /api/v1/meta` | Ja | Name des Dienstes und API-Version |
+| `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
+| `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
+
+### 12.2 API-Key
+Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
+
+```bash
+curl -H "X-API-Key: dev-api-key" http://localhost:8000/api/v1/meta
+```
+
+```json
+{"service": "ThermoPilot", "api_version": "v1"}
+```
+
+Bei fehlendem oder falschem Schlüssel antwortet die API mit `401`. In der Swagger-Oberfläche unter `/docs` wird der Schlüssel über **Authorize** hinterlegt.
+
+Es gibt einen gemeinsamen Schlüssel für alle Aufrufer. Benutzerkonten und Rollen sind nicht vorgesehen.
 

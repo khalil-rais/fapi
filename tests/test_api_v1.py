@@ -20,6 +20,11 @@ def test_v1_rejects_invalid_api_key() -> None:
     assert response.status_code == 401
 
 
+def test_v1_rejects_non_ascii_api_key() -> None:
+    response = _make_client().get("/api/v1/meta", headers={b"X-API-Key": "schlüssel".encode()})
+    assert response.status_code == 401
+
+
 def test_v1_accepts_valid_api_key() -> None:
     response = _make_client().get("/api/v1/meta", headers={"X-API-Key": "test-secret-key"})
     assert response.status_code == 200
