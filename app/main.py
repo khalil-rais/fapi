@@ -27,6 +27,7 @@ OPENAPI_TAGS = [
     {"name": "buildings", "description": "Verwaltung von Gebäuden"},
     {"name": "heating-systems", "description": "Verwaltung von Heizungsanlagen"},
     {"name": "gateways", "description": "Provisionierung und Status von IoT-Gateways"},
+    {"name": "analytics", "description": "Zeitreihen-Abfragen, Effizienz- und CO₂-Berichte"},
 ]
 
 
