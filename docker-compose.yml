@@ -15,6 +15,7 @@ services:
       MQTT_HOST: mosquitto
       MQTT_PORT: 1883
       READINESS_TIMEOUT_SECONDS: ${READINESS_TIMEOUT_SECONDS:-2}
+      API_KEY: ${API_KEY:-dev-api-key}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
