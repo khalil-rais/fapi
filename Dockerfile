@@ -14,6 +14,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache
 
 COPY app ./app
+# Für den Service `migrate` in docker-compose.yml
+COPY alembic.ini ./
+COPY alembic ./alembic
 
 RUN useradd --system --no-create-home thermopilot
 USER thermopilot

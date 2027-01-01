@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "name": "Rathaus",
+    "address": "Marktplatz 1",
+    "city": "Alzenau",
+    "postal_code": "63755"
+  },
+  "status": {
+    "backend_id": null,
+    "last_sync_at": null,
+    "last_error": null
+  }
+}

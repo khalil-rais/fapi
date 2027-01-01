@@ -1,0 +1,16 @@
+{
+  "settings": {
+    "building": "rathaus",
+    "name": "Gaskessel",
+    "system_type": "gas",
+    "nominal_power_kw": 120.0,
+    "location": "Keller",
+    "target_flow_temp_c": 60.0,
+    "night_setback": null
+  },
+  "status": {
+    "backend_id": null,
+    "last_sync_at": null,
+    "last_error": null
+  }
+}

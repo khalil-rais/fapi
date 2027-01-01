@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "heating_system": "gaskessel",
+    "serial_number": "GW-CLIENT-001",
+    "firmware_version": "1.0.0"
+  },
+  "status": {
+    "backend_id": null,
+    "last_sync_at": null,
+    "last_error": null,
+    "processed_commands": {}
+  }
+}

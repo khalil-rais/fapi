@@ -903,11 +903,24 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+client = [
+    { name = "fastapi" },
+    { name = "httpx2" },
+    { name = "paho-mqtt" },
+    { name = "pydantic-settings" },
+    { name = "python-dotenv" },
+    { name = "uvicorn" },
+]
 dev = [
+    { name = "fastapi" },
     { name = "httpx2" },
     { name = "mypy" },
+    { name = "paho-mqtt" },
+    { name = "pydantic-settings" },
     { name = "pytest" },
+    { name = "python-dotenv" },
     { name = "ruff" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
@@ -922,11 +935,24 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+client = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "httpx2", specifier = ">=0.1" },
+    { name = "paho-mqtt", specifier = ">=2.1" },
+    { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "uvicorn", specifier = ">=0.32" },
+]
 dev = [
+    { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx2", specifier = ">=0.1" },
     { name = "mypy", specifier = ">=1.13" },
+    { name = "paho-mqtt", specifier = ">=2.1" },
+    { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "pytest", specifier = ">=8.3" },
+    { name = "python-dotenv", specifier = ">=1.0" },
     { name = "ruff", specifier = ">=0.8" },
+    { name = "uvicorn", specifier = ">=0.32" },
 ]
 
 [[package]]

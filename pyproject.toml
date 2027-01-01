@@ -14,8 +14,16 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = [
+client = [
+    "fastapi>=0.115",
     "httpx2>=0.1",
+    "paho-mqtt>=2.1",
+    "pydantic-settings>=2.6",
+    "python-dotenv>=1.0",
+    "uvicorn>=0.32",
+]
+dev = [
+    { include-group = "client" },
     "mypy>=1.13",
     "pytest>=8.3",
     "ruff>=0.8",
@@ -43,4 +51,4 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 explicit_package_bases = true
 python_version = "3.13"
 strict = true
-files = ["app", "tests"]
+files = ["app", "client", "tests"]
