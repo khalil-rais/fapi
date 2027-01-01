@@ -37,6 +37,24 @@ export interface Efficiency {
   estimated_co2_kg: number;
 }
 
+export interface Alert {
+  id: string;
+  heating_system_id: string;
+  gateway_id: string | null;
+  rule_code: "low_pressure" | "flow_temp_below_target" | "gateway_timeout";
+  severity: "warning" | "critical";
+  status: "active" | "acknowledged" | "resolved";
+  message: string;
+  triggered_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+}
+
+export interface AlertList {
+  items: Alert[];
+  total: number;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -48,11 +66,18 @@ export class ApiError extends Error {
 
 type Params = Record<string, string | number | boolean>;
 
-async function get<T>(key: string, path: string, params: Params = {}, signal?: AbortSignal) {
+async function request<T>(
+  method: "GET" | "POST",
+  key: string,
+  path: string,
+  params: Params = {},
+  signal?: AbortSignal,
+) {
   const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  const url = query.size > 0 ? `/api/v1/${path}?${query}` : `/api/v1/${path}`;
   let response: Response;
   try {
-    response = await fetch(`/api/v1/${path}?${query}`, { headers: { "X-API-Key": key }, signal });
+    response = await fetch(url, { method, headers: { "X-API-Key": key }, signal });
   } catch (reason) {
     if (signal?.aborted) throw reason;
     throw new ApiError(0, "Das Backend ist nicht erreichbar.");
@@ -65,6 +90,10 @@ async function get<T>(key: string, path: string, params: Params = {}, signal?: A
     );
   }
   return (await response.json()) as T;
+}
+
+function get<T>(key: string, path: string, params: Params = {}, signal?: AbortSignal) {
+  return request<T>("GET", key, path, params, signal);
 }
 
 /** Liest alle Seiten einer Liste; die API liefert höchstens 100 Einträge je Anfrage. */
@@ -108,4 +137,8 @@ export const api = {
       { from: from.toISOString(), to: to.toISOString() },
       signal,
     ),
+  alerts: (key: string, systemId: string, signal: AbortSignal) =>
+    get<AlertList>(key, "alerts", { heating_system_id: systemId, limit: 50, offset: 0 }, signal),
+  acknowledgeAlert: (key: string, alertId: string) =>
+    request<Alert>("POST", key, `alerts/${alertId}/acknowledge`),
 };

@@ -30,7 +30,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-10`:** CI-Pipeline, `README.md` und Architekturentscheidungen (`docs/architecture.md`)
 > - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
 > - **`fapi-19`:** Horizontales Menü mit Backend-Metadaten, Änderungen der Weboberfläche gehen direkt an das Backend, Archivierung von Gateways
-> - **`fapi-20`:** Weboberfläche des Backends mit Messwerten und Diagrammen (Kapitel 20)
+> - **`fapi-20`:** Weboberfläche des Backends mit Messwerten, Diagrammen und Alarmen (Kapitel 20)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -887,6 +887,7 @@ Browser (React) ─────┘  /api/v1, X-API-Key
 | Aktuelle Messwerte | Vorlauf, Sollwert, Rücklauf, Außen, Druck, Brenner/Verdichter | `GET /heating-systems/{id}/telemetry`, Sollwert aus `GET /heating-systems` |
 | Auswertung | Energie, CO₂, Laufzeit, Spreizung, Anzahl der Messwerte | `GET /heating-systems/{id}/efficiency` |
 | Diagramme | Temperaturen, Druck mit Alarmgrenze, Energieverbrauch | `GET /heating-systems/{id}/telemetry` |
+| Alarme | Tabelle mit Status, Schweregrad, Regel, Meldung, Zeitstempeln und Bestätigung | `GET /alerts`, `POST /alerts/{id}/acknowledge` |
 
 | Zeitraum | Linien | Energiebalken | Aktualisierung |
 | :--- | :--- | :--- | :--- |
@@ -909,7 +910,6 @@ npm run build   # Typprüfung und Build
 ```
 
 ### 20.4 Bekannte Grenzen
-- **Alarme fehlen:** Die Oberfläche markiert nur einen aktuell zu niedrigen Druck. Gespeicherte Alarme zeigt `GET /api/v1/alerts`.
 - **Mittelwerte glätten:** Ab 24 Stunden sind kurze Druckabfälle abgeschwächt oder nicht sichtbar.
 - **Voller API-Zugriff:** Der `API_KEY` erlaubt auch Änderungen und Befehle, nicht nur das Lesen.
 - **Alarmgrenze doppelt gepflegt:** Der Wert 1,0 bar steht in `Charts.tsx` und in `app/services/alert_rules.py`.
