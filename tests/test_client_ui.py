@@ -231,3 +231,60 @@ def test_building_crud_syncs_with_backend(tmp_path: Path, store: EntityStore) ->
         ("PATCH", f"/api/v1/buildings/{building_id}", {"city": "Hanau"}),
         ("POST", f"/api/v1/buildings/{building_id}/archive", None),
     ]
+
+
+@pytest.mark.test_id("TC-062")
+def test_heating_system_crud_syncs_with_backend(tmp_path: Path, store: EntityStore) -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    building_id = uuid.uuid4()
+    system_id = str(uuid.uuid4())
+    rathaus = store.find(BUILDINGS, "rathaus")
+    assert rathaus is not None
+    rathaus.update_status(backend_id=building_id)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.method == "POST" and request.url.path == "/api/v1/heating-systems":
+            return httpx2.Response(201, json={"id": system_id})
+        return httpx2.Response(200, json={"id": system_id})
+
+    app = create_app(ClientSettings(entities_dir=tmp_path / "entities"))
+    app.state.backend_http = httpx2.AsyncClient(
+        base_url="http://backend.test", transport=httpx2.MockTransport(handler)
+    )
+    client = TestClient(app, headers={"X-UI-Key": "dev-ui-key"})
+
+    created = client.post("/api/ui/heating-systems", json=SYSTEM)
+    assert created.status_code == 201
+    assert created.json()["backend_id"] == system_id
+
+    updated = client.patch("/api/ui/heating-systems/kessel", json={"target_flow_temp_c": 65})
+    assert updated.status_code == 200
+
+    # Rein lokale Nachtabsenkung löst keinen Backend-Aufruf aus.
+    local_only = client.patch(
+        "/api/ui/heating-systems/kessel",
+        json={"night_setback": {"enabled": False}},
+    )
+    assert local_only.status_code == 200
+
+    deleted = client.delete("/api/ui/heating-systems/kessel")
+    assert deleted.status_code == 204
+
+    assert calls == [
+        (
+            "POST",
+            "/api/v1/heating-systems",
+            {
+                "building_id": str(building_id),
+                "name": "Kessel",
+                "system_type": "gas",
+                "nominal_power_kw": 20.0,
+                "location": None,
+                "target_flow_temp_c": None,
+            },
+        ),
+        ("PATCH", f"/api/v1/heating-systems/{system_id}", {"target_flow_temp_c": 65}),
+        ("POST", f"/api/v1/heating-systems/{system_id}/archive", None),
+    ]

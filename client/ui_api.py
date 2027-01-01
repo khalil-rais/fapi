@@ -155,6 +155,26 @@ def _entity_backend_key(entity: Entity[Any, Any], config: ClientSettings) -> str
     )
 
 
+def _backend_create_payload(
+    store: EntityStore, kind_name: KindName, settings: BaseModel
+) -> dict[str, Any]:
+    payload = settings.model_dump(mode="json", exclude={"night_setback"})
+    if kind_name == "heating-systems":
+        building = store.find(BUILDINGS, payload.pop("building"))
+        building_id = building.read().status.backend_id if building is not None else None
+        if building_id is None:
+            _reject(
+                409,
+                "Das gewählte Gebäude ist noch nicht am Backend registriert.",
+                {"building": "Gebäude ist noch nicht registriert."},
+            )
+        payload["building_id"] = str(building_id)
+    return payload
+
+
+_SYNCED_KINDS: set[KindName] = {"buildings", "heating-systems"}
+
+
 # `async def` ohne await: Dateizugriffe laufen so nacheinander in der Event-Loop.
 @router.get("/backend/meta", summary="Backend-Metadaten (GET /api/v1/meta)")
 async def get_backend_meta(request: Request) -> dict[str, Any]:
@@ -181,9 +201,10 @@ async def create_entity(kind_name: KindName, values: Settings, request: Request)
     config: ClientSettings = request.app.state.settings
     key = config.new_entity_backend_api_key.get_secret_value()
     backend_id: UUID | None = None
-    if kind_name == "buildings":
+    if kind_name in _SYNCED_KINDS:
+        payload = _backend_create_payload(store, kind_name, settings)
         response = await _backend_request(
-            request, "POST", "/api/v1/buildings", key, json=settings.model_dump(mode="json")
+            request, "POST", f"/api/v1/{kind_name}", key, json=payload
         )
         if response.status_code >= 400:
             _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
@@ -212,16 +233,22 @@ async def update_entity(
             message = "Nach der Registrierung nicht mehr änderbar."
             _reject(409, message, dict.fromkeys(fixed, message))
     _check_relations(store, settings, name)
-    if kind_name == "buildings" and current.backend_id is not None:
-        config: ClientSettings = request.app.state.settings
-        key = _entity_backend_key(entity, config)
-        response = await _backend_request(
-            request, "PATCH", f"/api/v1/buildings/{current.backend_id}", key, json=changes
-        )
-        if response.status_code >= 400:
-            _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+    if kind_name in _SYNCED_KINDS and current.backend_id is not None:
+        backend_changes = {k: v for k, v in changes.items() if k != "night_setback"}
+        if backend_changes:
+            config: ClientSettings = request.app.state.settings
+            key = _entity_backend_key(entity, config)
+            response = await _backend_request(
+                request,
+                "PATCH",
+                f"/api/v1/{kind_name}/{current.backend_id}",
+                key,
+                json=backend_changes,
+            )
+            if response.status_code >= 400:
+                _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
     entity.update_settings(changes)
-    if kind_name == "buildings" and current.backend_id is not None:
+    if kind_name in _SYNCED_KINDS and current.backend_id is not None:
         entity.update_status(last_sync_at=datetime.now(UTC), last_error=None)
     return _view(entity)
 
@@ -243,13 +270,13 @@ async def delete_entity(kind_name: KindName, name: str, request: Request) -> Non
         ]
         if used_by:
             _reject(409, f"Wird noch verwendet von: {', '.join(used_by)}.")
-    if kind_name == "buildings":
+    if kind_name in _SYNCED_KINDS:
         current = _view(entity)
         if current.backend_id is not None:
             config: ClientSettings = request.app.state.settings
             key = _entity_backend_key(entity, config)
             response = await _backend_request(
-                request, "POST", f"/api/v1/buildings/{current.backend_id}/archive", key
+                request, "POST", f"/api/v1/{kind_name}/{current.backend_id}/archive", key
             )
             if response.status_code >= 400 and response.status_code != 404:
                 _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
