@@ -1,5 +1,9 @@
 *
 !app
+!client
 !pyproject.toml
 !uv.lock
 **/__pycache__
+# Laufzeitdaten und Schlüssel gehören nicht ins Image
+client/entities
+**/.env

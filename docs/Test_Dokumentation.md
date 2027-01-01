@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-8` (40 Testfälle `TC-001` bis `TC-040`, 59 ausgeführte Durchläufe in 14 Testdateien)
+**Stand:** `fapi-2` bis `fapi-8` und Client-Container (47 Testfälle `TC-001` bis `TC-047`, 66 ausgeführte Durchläufe in 15 Testdateien)
 
 ---
 
@@ -40,13 +40,14 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-4.2** | Alarm-Lebenszyklus, Deduplizierung, Bestätigung | `TC-028`–`TC-032` | Integration |
 | **FR-5.1** | Befehlsversand über REST und MQTT | `TC-033`–`TC-036`, `TC-040` | Unit, Integration |
 | **FR-5.2** | Befehlsverfolgung, Bestätigung, Audit-Log | `TC-034`, `TC-035`, `TC-037`–`TC-040` | Unit, Integration |
+| **Client-Container** | Entitäten, Schlüssel, Registrierung, Weiterleitung | `TC-041`–`TC-047` | Unit |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-040`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-047`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -116,10 +117,20 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 - **`TC-039`** (`test_raised_target_restarts_flow_temp_grace`): Nach einer Sollwerterhöhung beginnt die Karenzzeit der Vorlauf-Regel neu.
 - **`TC-040`** (`test_command_roundtrip_over_broker`): REST → Mosquitto → simuliertes Gateway → Antwort → Audit-Log, für `acknowledged` und `failed`. Wird ohne Mosquitto übersprungen.
 
+### 3.15 `tests/test_client_unit.py` (Client-Container)
+- **`TC-041`** (`test_seed_creates_entities_once`): Vorlage wird einmalig kopiert, `.env` ist nur für den Besitzer lesbar, Pfade in der ID werden nicht aufgelöst.
+- **`TC-042`** (`test_registration_uses_entity_keys_and_backend_ids`): Reihenfolge, Schlüssel je Entität, Backend-IDs, keine Duplikate, Neuanlage nach Datenbank-Reset.
+- **`TC-043`** (`test_failed_registration_is_recorded_and_retryable`): Fehler stehen im Status, ein korrigierter Schlüssel gilt ohne Neustart, defekte Dateien blockieren andere Entitäten nicht.
+- **`TC-044`** (`test_incoming_requests_need_the_key_of_the_entity`): Jede Entität akzeptiert nur ihren eigenen Schlüssel, ohne Schlüssel ist sie gesperrt.
+- **`TC-045`** (`test_settings_are_validated_and_persisted`): Gültige Änderungen werden gespeichert, ungültige und Zuordnungen mit `422` abgelehnt.
+- **`TC-046`** (`test_command_is_routed_to_the_related_system`): Befehl erreicht nur die zugehörige Anlage, Wiederholungen werden erkannt, ungültige Befehle ergeben `failed`.
+- **`TC-047`** (`test_mqtt_command_is_routed_by_backend_id`): Weiterleitung und Bestätigung über MQTT, fremde und defekte Nachrichten werden ignoriert.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **MQTT-Broker-Strecke:** Für Befehle ist der Weg über Eclipse Mosquitto automatisiert getestet (`TC-040`). Die Telemetrie-Tests rufen `TelemetryService` direkt auf, ihr Nachrichtenweg wird manuell verifiziert (siehe `docs/Technologie_Handbuch.md`, Kapitel 13.6).
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
+- **Client gegen echtes Backend:** Registrierung und Befehle zwischen beiden Containern sind manuell geprüft, nicht automatisiert.
 - **Noch offene Anforderungen (`fapi-9` und `fapi-10`):** Tests für den Gateway-Simulator (FR-6) werden in `fapi-9` ergänzt und in `fapi-10` in die CI-Pipeline eingebunden.

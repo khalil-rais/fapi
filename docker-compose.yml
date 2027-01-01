@@ -33,6 +33,34 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  client:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENTITIES_DIR: /srv/entities
+      BACKEND_URL: http://api:8000
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      # Einstellungen, Status und Schlüssel bleiben auf dem Host einsehbar.
+      - ./client/entities:/srv/entities
+    depends_on:
+      api:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
   timescaledb:
     image: timescale/timescaledb:2.17.2-pg17
     environment:

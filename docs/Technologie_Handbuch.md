@@ -16,7 +16,7 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 16):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 17):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
@@ -25,6 +25,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-6`:** Zeitgruppierte Telemetrie-Abfragen sowie Effizienz- und CO₂-Berichte über die REST-API
 > - **`fapi-7`:** Störungserkennung mit Alarm-Lebenszyklus und Gateway-Überwachung
 > - **`fapi-8`:** Fernoptimierung über MQTT-Befehle mit Statusverfolgung und Audit-Log
+> - **Client-Container:** Gebäude, Heizungsanlagen und Gateways auf der Anlagenseite (Kapitel 17)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -115,11 +116,12 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 | **FastAPI** | `api` | Eigenes Image (`python:3.13-slim`) | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability |
 | **TimescaleDB** | `timescaledb` | `timescale/timescaledb:2.17.2-pg17` | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
 | **Eclipse Mosquitto** | `mosquitto` | `eclipse-mosquitto:2.0` | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
+| **Client** | `client` | Eigenes Image (`client/Dockerfile`) | `8001` | HTTP / REST, MQTT | Entitäten der Anlagenseite (siehe Kapitel 17) |
 
 ### 6.1 Startreihenfolge und Persistenz
-- Alle Services besitzen einen Healthcheck. `api` startet erst, wenn `timescaledb` und `mosquitto` als *healthy* gelten.
+- Alle Services besitzen einen Healthcheck. `api` startet erst, wenn `timescaledb` und `mosquitto` als *healthy* gelten, `client` erst nach `api`.
 - Die Daten liegen in den Volumes `timescaledb-data` und `mosquitto-data` und bleiben nach `docker compose down` erhalten.
-- Der API-Container läuft mit einem Benutzer ohne Root-Rechte.
+- API- und Client-Container laufen mit einem Benutzer ohne Root-Rechte.
 
 ### 6.2 Bedienung
 
@@ -153,6 +155,7 @@ app/
 ├── db/                Deklarative Basis und Datenbank-Sessions
 ├── mqtt/              MQTT-Client mit Subscriptions und automatischem Reconnect
 └── core/              Konfiguration, Logging und Authentifizierung
+client/                Client-Container der Anlagenseite (siehe Kapitel 17)
 alembic/versions/      Datenbankmigrationen
 docker/mosquitto/      Broker-Konfiguration
 tests/                 Unit- und Integrationstests
@@ -631,3 +634,68 @@ Jeder Befehl wird vor dem Senden in `commands` gespeichert, mit Auslöser, Param
 - **Direkte Änderungen:** Ein per `PATCH` geänderter Sollwert wird weder an das Gateway gesendet noch protokolliert.
 - **`issued_by` ist ungeprüft:** Alle Aufrufer nutzen denselben API-Key, der Wert ist eine Selbstauskunft.
 - **Keine Gateway-Authentifizierung:** Jeder Client mit Zugang zum lokalen Broker kann Befehle senden oder bestätigen.
+
+---
+
+## 17. Client-Container
+
+Der Client bildet die Anlagenseite ab. Er enthält Gebäude, Heizungsanlagen und Gateways als Ordner und verbindet sie mit dem Backend.
+
+### 17.1 Ordnerstruktur
+
+```text
+client/
+├── entities.example/          Versionierte Vorlage
+└── entities/                  Laufzeitdaten (nicht versioniert, im Container unter /srv/entities)
+    ├── buildings/rathaus/
+    │   ├── entity.json        Einstellungen und Status
+    │   └── .env               Schlüssel
+    ├── heating_systems/gaskessel/ …
+    └── gateways/gateway-gaskessel/ …
+```
+
+Ist `client/entities/` beim Start leer, wird die Vorlage kopiert. Weitere Entitäten entstehen durch neue Ordner und einen Neustart des Clients.
+
+**`entity.json`** enthält zwei Bereiche:
+- `settings`: Einstellungen. Zuordnungen verweisen auf Ordnernamen (`building`, `heating_system`).
+- `status`: vom Client gepflegt, mit `backend_id`, `last_sync_at` und `last_error`, bei Gateways zusätzlich `processed_commands`.
+
+**`.env`** enthält zwei Schlüssel. Änderungen gelten ab der nächsten Anfrage, ohne Neustart:
+
+| Variable | Richtung | Bedeutung |
+| :--- | :--- | :--- |
+| `BACKEND_API_KEY` | Ausgehend | Wird als `X-API-Key` an das Backend gesendet; muss dessen `API_KEY` entsprechen |
+| `CLIENT_API_KEY` | Eingehend | Muss vom Aufrufer als `X-API-Key` gesendet werden; fehlt er, ist die Entität gesperrt |
+
+### 17.2 Ausgehende Anfragen
+Beim Start registriert der Client alle Entitäten am Backend, in der Reihenfolge Gebäude, Anlagen, Gateways. Die vergebene ID steht danach als `backend_id` im Status. Bekannte Entitäten werden nur geprüft. Fehlt eine ID im Backend, wird die Entität neu angelegt. Fehler stehen in `last_error`, der Client versucht es alle 15 Sekunden erneut.
+
+### 17.3 Eingehende Anfragen
+
+```text
+HTTP  (Port 8001)                 ──► router.py ──┐
+MQTT  gateways/{id}/commands      ──► main.py   ──┴─► Gateway ──► zugehörige Heizungsanlage
+```
+
+| Endpunkt | Zweck |
+| :--- | :--- |
+| `GET /api/v1/{buildings,heating-systems,gateways}/{id}` | Einstellungen und Status |
+| `PATCH /api/v1/{buildings,heating-systems,gateways}/{id}/settings` | Einstellungen ändern |
+| `POST /api/v1/gateways/{id}/commands` | Befehl ausführen (Format siehe Kapitel 16.2), die Antwort ist die Bestätigung |
+| `GET /health` | Liveness, ohne Schlüssel |
+
+`{id}` ist der Ordnername oder die `backend_id`.
+
+```bash
+curl -H "X-API-Key: dev-client-gaskessel" http://localhost:8001/api/v1/heating-systems/gaskessel
+```
+
+Das Backend sendet Befehle über MQTT (FR-5.1). Der Client führt sie aus, speichert sie in der `entity.json` der Anlage und antwortet auf `commands/ack`. Wiederholt zugestellte Befehle werden an `command_id` erkannt und nicht erneut ausgeführt.
+
+### 17.4 Bekannte Grenzen
+- **Keine Telemetrie:** Der Client sendet noch keine Messwerte, seine Gateways bleiben daher `offline`. Das folgt mit `fapi-9`.
+- **HTTP nur vorbereitet:** Das Backend ruft die HTTP-Endpunkte des Clients derzeit nicht selbst auf.
+- **Ein Backend-Schlüssel:** Das Backend kennt nur einen gemeinsamen `API_KEY`. Eigene Schlüssel je Entität sind auf Client-Seite möglich, im Backend aber noch nicht.
+- **Keine Übertragung von Einstellungen:** Änderungen per `PATCH` oder in der Datei gehen nach der Registrierung nicht an das Backend.
+- **Gelöschte Laufzeitdaten:** Ohne `client/entities/` registriert sich der Client neu. Gebäude und Anlagen entstehen dann doppelt, Gateways werden wegen ihrer Seriennummer mit `409` abgelehnt.
+- **Linux:** Der Container schreibt mit der Benutzer-ID 1000, `client/entities/` muss für sie beschreibbar sein.
