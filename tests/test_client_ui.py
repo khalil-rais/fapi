@@ -1,7 +1,9 @@
+import json
 import uuid
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -29,7 +31,17 @@ def store(tmp_path: Path) -> EntityStore:
 
 def _client(tmp_path: Path, **settings: Any) -> TestClient:
     config = ClientSettings(entities_dir=tmp_path / "entities", **settings)
-    return TestClient(create_app(config), headers={"X-UI-Key": "dev-ui-key"})
+    app = create_app(config)
+
+    def _default_backend(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/buildings":
+            return httpx2.Response(201, json={"id": str(uuid.uuid4())})
+        return httpx2.Response(200, json={})
+
+    app.state.backend_http = httpx2.AsyncClient(
+        base_url="http://backend.test", transport=httpx2.MockTransport(_default_backend)
+    )
+    return TestClient(app, headers={"X-UI-Key": "dev-ui-key"})
 
 
 @pytest.fixture
@@ -55,7 +67,7 @@ def test_crud_changes_folder_and_json(tmp_path: Path, ui: TestClient, store: Ent
     created = ui.post("/api/ui/buildings", json=BUILDING)
     assert created.status_code == 201
     assert created.json()["name"] == "schule-sued"
-    assert created.json()["backend_id"] is None
+    assert created.json()["backend_id"] is not None
     folder = tmp_path / "entities/buildings/schule-sued"
     assert (folder / ".env").stat().st_mode & 0o077 == 0
     entity = store.find(BUILDINGS, "schule-sued")
@@ -184,3 +196,38 @@ def test_backend_meta_proxy(tmp_path: Path, store: EntityStore) -> None:
     assert response.status_code == 200
     assert response.json() == {"service": "ThermoPilot", "api_version": "v1"}
     assert seen_headers.get("x-api-key") == "secret-backend-key"
+
+
+@pytest.mark.test_id("TC-061")
+def test_building_crud_syncs_with_backend(tmp_path: Path, store: EntityStore) -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    building_id = str(uuid.uuid4())
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.method == "POST" and request.url.path == "/api/v1/buildings":
+            return httpx2.Response(201, json={"id": building_id})
+        return httpx2.Response(200, json={"id": building_id})
+
+    app = create_app(ClientSettings(entities_dir=tmp_path / "entities"))
+    app.state.backend_http = httpx2.AsyncClient(
+        base_url="http://backend.test", transport=httpx2.MockTransport(handler)
+    )
+    client = TestClient(app, headers={"X-UI-Key": "dev-ui-key"})
+
+    created = client.post("/api/ui/buildings", json=BUILDING)
+    assert created.status_code == 201
+    assert created.json()["backend_id"] == building_id
+
+    updated = client.patch("/api/ui/buildings/schule-sued", json={"city": "Hanau"})
+    assert updated.status_code == 200
+
+    deleted = client.delete("/api/ui/buildings/schule-sued")
+    assert deleted.status_code == 204
+
+    assert calls == [
+        ("POST", "/api/v1/buildings", BUILDING),
+        ("PATCH", f"/api/v1/buildings/{building_id}", {"city": "Hanau"}),
+        ("POST", f"/api/v1/buildings/{building_id}/archive", None),
+    ]

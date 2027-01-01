@@ -1,7 +1,7 @@
 """Verwaltung für die UI: CRUD auf dem Ordner der Entitäten, ohne Aufruf des Backends."""
 
 import secrets
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NoReturn
 from uuid import UUID
 
@@ -129,20 +129,38 @@ def _check_relations(store: EntityStore, settings: BaseModel, own_name: str | No
                 _reject(409, message, {"serial_number": "Bereits vergeben."})
 
 
+async def _backend_request(
+    request: Request,
+    method: str,
+    path: str,
+    api_key: str,
+    json: dict[str, Any] | None = None,
+) -> httpx2.Response:
+    config: ClientSettings = request.app.state.settings
+    headers = {"X-API-Key": api_key}
+    existing: httpx2.AsyncClient | None = getattr(request.app.state, "backend_http", None)
+    try:
+        if existing is not None:
+            return await existing.request(method, path, headers=headers, json=json)
+        async with httpx2.AsyncClient(base_url=config.backend_url, timeout=10) as http:
+            return await http.request(method, path, headers=headers, json=json)
+    except httpx2.HTTPError:
+        _reject(502, "Backend ist nicht erreichbar.")
+
+
+def _entity_backend_key(entity: Entity[Any, Any], config: ClientSettings) -> str:
+    return (
+        entity.keys().backend_api_key.get_secret_value()
+        or config.new_entity_backend_api_key.get_secret_value()
+    )
+
+
 # `async def` ohne await: Dateizugriffe laufen so nacheinander in der Event-Loop.
 @router.get("/backend/meta", summary="Backend-Metadaten (GET /api/v1/meta)")
 async def get_backend_meta(request: Request) -> dict[str, Any]:
     config: ClientSettings = request.app.state.settings
-    headers = {"X-API-Key": config.new_entity_backend_api_key.get_secret_value()}
-    existing: httpx2.AsyncClient | None = getattr(request.app.state, "backend_http", None)
-    try:
-        if existing is not None:
-            response = await existing.get("/api/v1/meta", headers=headers)
-        else:
-            async with httpx2.AsyncClient(base_url=config.backend_url, timeout=10) as http:
-                response = await http.get("/api/v1/meta", headers=headers)
-    except httpx2.HTTPError:
-        _reject(502, "Backend ist nicht erreichbar.")
+    key = config.new_entity_backend_api_key.get_secret_value()
+    response = await _backend_request(request, "GET", "/api/v1/meta", key)
     if response.status_code >= 400:
         _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
     data: dict[str, Any] = response.json()
@@ -162,7 +180,18 @@ async def create_entity(kind_name: KindName, values: Settings, request: Request)
     label = settings.serial_number if isinstance(settings, GatewaySettings) else values["name"]
     config: ClientSettings = request.app.state.settings
     key = config.new_entity_backend_api_key.get_secret_value()
-    return _view(store.create(kind, label, settings, key))
+    backend_id: UUID | None = None
+    if kind_name == "buildings":
+        response = await _backend_request(
+            request, "POST", "/api/v1/buildings", key, json=settings.model_dump(mode="json")
+        )
+        if response.status_code >= 400:
+            _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+        backend_id = UUID(response.json()["id"])
+    entity = store.create(kind, label, settings, key)
+    if backend_id is not None:
+        entity.update_status(backend_id=backend_id, last_sync_at=datetime.now(UTC), last_error=None)
+    return _view(entity)
 
 
 @router.patch("/{kind_name}/{name}", summary="Einstellungen ändern")
@@ -183,7 +212,17 @@ async def update_entity(
             message = "Nach der Registrierung nicht mehr änderbar."
             _reject(409, message, dict.fromkeys(fixed, message))
     _check_relations(store, settings, name)
+    if kind_name == "buildings" and current.backend_id is not None:
+        config: ClientSettings = request.app.state.settings
+        key = _entity_backend_key(entity, config)
+        response = await _backend_request(
+            request, "PATCH", f"/api/v1/buildings/{current.backend_id}", key, json=changes
+        )
+        if response.status_code >= 400:
+            _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
     entity.update_settings(changes)
+    if kind_name == "buildings" and current.backend_id is not None:
+        entity.update_status(last_sync_at=datetime.now(UTC), last_error=None)
     return _view(entity)
 
 
@@ -204,4 +243,14 @@ async def delete_entity(kind_name: KindName, name: str, request: Request) -> Non
         ]
         if used_by:
             _reject(409, f"Wird noch verwendet von: {', '.join(used_by)}.")
+    if kind_name == "buildings":
+        current = _view(entity)
+        if current.backend_id is not None:
+            config: ClientSettings = request.app.state.settings
+            key = _entity_backend_key(entity, config)
+            response = await _backend_request(
+                request, "POST", f"/api/v1/buildings/{current.backend_id}/archive", key
+            )
+            if response.status_code >= 400 and response.status_code != 404:
+                _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
     store.delete(entity)
