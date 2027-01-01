@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`  
 
 ---
 
@@ -27,6 +27,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-8`:** Fernoptimierung über MQTT-Befehle mit Statusverfolgung und Audit-Log
 > - **Client-Container:** Gebäude, Heizungsanlagen und Gateways auf der Anlagenseite (Kapitel 17)
 > - **`fapi-9`:** Simulator mit laufender Telemetrie und Störungen, automatische Migrationen beim Start
+> - **`fapi-10`:** CI-Pipeline, `README.md` und Architekturentscheidungen (`docs/architecture.md`)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -162,6 +163,8 @@ app/
 ├── mqtt/              MQTT-Client mit Subscriptions und automatischem Reconnect
 └── core/              Konfiguration, Logging und Authentifizierung
 client/                Client-Container der Anlagenseite (siehe Kapitel 17)
+scripts/               Prüfung des laufenden Stacks (`demo_check.py`)
+.github/workflows/     CI-Pipeline
 alembic/versions/      Datenbankmigrationen
 docker/mosquitto/      Broker-Konfiguration
 tests/                 Unit- und Integrationstests
@@ -272,6 +275,19 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run alembic check` | Prüfen, ob Modelle und Datenbankschema übereinstimmen (benötigt laufende Datenbank) |
 
 Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist für Befehle und Telemetrie automatisiert getestet. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
+
+### 10.1 CI-Pipeline
+Der GitHub-Actions-Workflow `.github/workflows/ci.yml` läuft bei jedem Pull Request, bei Pushes auf `main` und auf Knopfdruck. Die drei Jobs laufen parallel:
+
+| Job | Prüft |
+| :--- | :--- |
+| Linting und Typprüfung | `uv.lock` aktuell, `ruff check`, `ruff format --check`, `mypy` |
+| Unit- und Integrationstests | Migrationen auf leerer Datenbank, `alembic check`, `pytest` gegen TimescaleDB und Mosquitto |
+| Demo mit Docker Compose | Startet den gesamten Stack und führt `scripts/demo_check.py` aus |
+
+- `REQUIRE_INTEGRATION=1` verhindert, dass Integrationstests bei fehlenden Diensten still übersprungen werden.
+- Die Actions sind auf Commit-SHAs festgelegt. Aktualisierungen erfolgen bewusst von Hand.
+- Secrets sind nicht nötig, die CI nutzt die Standardwerte der lokalen Entwicklung.
 
 ---
 
