@@ -2,6 +2,10 @@
 
 import json
 import os
+import re
+import secrets
+import shutil
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +44,14 @@ GATEWAYS = Kind(
 )
 
 
+def slugify(text: str) -> str:
+    """Ordnername aus einer Bezeichnung, z. B. „Wärmepumpe 2“ → `waermepumpe-2`."""
+    for umlaut, replacement in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.lower().replace(umlaut, replacement)
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")[:60].strip("-") or "entitaet"
+
+
 class Entity[S: BaseModel, T: EntityStatus]:
     """Liest bei jedem Zugriff neu, damit Änderungen an den Dateien ohne Neustart gelten.
 
@@ -47,6 +59,7 @@ class Entity[S: BaseModel, T: EntityStatus]:
     """
 
     def __init__(self, folder: Path, kind: Kind[S, T]) -> None:
+        self.folder = folder
         self._file = folder / "entity.json"
         self._env_file = folder / ".env"
         self._kind = kind
@@ -67,13 +80,13 @@ class Entity[S: BaseModel, T: EntityStatus]:
     def update_settings(self, changes: dict[str, Any]) -> None:
         current = self.read()
         merged = current.settings.model_dump(mode="json") | changes
-        self._write(self._kind.settings_type.model_validate(merged), current.status)
+        self.write(self._kind.settings_type.model_validate(merged), current.status)
 
     def update_status(self, **changes: Any) -> None:
         current = self.read()
-        self._write(current.settings, current.status.model_copy(update=changes))
+        self.write(current.settings, current.status.model_copy(update=changes))
 
-    def _write(self, settings: S, status: T) -> None:
+    def write(self, settings: S, status: T) -> None:
         content = {
             "settings": settings.model_dump(mode="json"),
             "status": status.model_dump(mode="json"),
@@ -92,7 +105,10 @@ class EntityStore:
 
     def seed(self, template: Path = TEMPLATE_DIR) -> bool:
         """Legt beim ersten Start die Beispiel-Entitäten an."""
-        if any(self._root.glob("*/*/entity.json")):
+        # Leere Ordner zählen mit: Bewusst gelöschte Beispiele sollen nicht wiederkehren.
+        if any(
+            (self._root / kind.folder).is_dir() for kind in (BUILDINGS, HEATING_SYSTEMS, GATEWAYS)
+        ):
             return False
         for source in template.glob("*/*/entity.json"):
             folder = self._root / source.parent.relative_to(template)
@@ -107,6 +123,30 @@ class EntityStore:
     def entities[S: BaseModel, T: EntityStatus](self, kind: Kind[S, T]) -> list[Entity[S, T]]:
         files = sorted((self._root / kind.folder).glob("*/entity.json"))
         return [Entity(file.parent, kind) for file in files]
+
+    def create[S: BaseModel, T: EntityStatus](
+        self, kind: Kind[S, T], label: str, settings: S, backend_api_key: str
+    ) -> Entity[S, T]:
+        """Legt Ordner, .env mit neuem CLIENT_API_KEY und entity.json an."""
+        slug, number = slugify(label), 1
+        folder = self._root / kind.folder / slug
+        while folder.exists():
+            number += 1
+            folder = self._root / kind.folder / f"{slug}-{number}"
+        folder.mkdir(parents=True)
+        env_file = folder / ".env"
+        env_file.touch(mode=0o600)
+        env_file.write_text(
+            f"BACKEND_API_KEY='{backend_api_key}'\nCLIENT_API_KEY={secrets.token_urlsafe(24)}\n",
+            encoding="utf-8",
+        )
+        # Zuletzt: Erst mit der entity.json wird die Entität für andere Prozesse sichtbar.
+        entity = Entity(folder, kind)
+        entity.write(settings, kind.status_type())
+        return entity
+
+    def delete[S: BaseModel, T: EntityStatus](self, entity: Entity[S, T]) -> None:
+        shutil.rmtree(entity.folder)
 
     def find[S: BaseModel, T: EntityStatus](
         self, kind: Kind[S, T], identifier: str

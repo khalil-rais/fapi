@@ -54,7 +54,9 @@ class BackendSync:
             return True
         except (httpx2.HTTPError, SyncError) as exc:
             logger.warning("Entity registration failed", extra=extra | {"error": str(exc)})
-            entity.update_status(last_error=str(exc) or type(exc).__name__)
+            # Die Entität kann während der Anfrage über die UI gelöscht worden sein.
+            if entity.folder.exists():
+                entity.update_status(last_error=str(exc) or type(exc).__name__)
         except Exception:  # z. B. defekte entity.json: übrige Entitäten trotzdem registrieren
             logger.exception("Entity could not be processed", extra=extra)
         return False

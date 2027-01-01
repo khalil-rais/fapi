@@ -46,3 +46,8 @@ Dieses Dokument hält fest, **warum** ThermoPilot so aufgebaut ist. Wie die Teil
 - **Entscheidung:** `migrate` läuft einmal vor der API.
 - **Grund:** `docker compose up` genügt auch bei leerer Datenbank, und mehrere API-Instanzen würden nicht gleichzeitig migrieren.
 - **Preis:** Schlägt eine Migration fehl, startet die API nicht.
+
+## 10. Weboberfläche ändert nur Dateien
+- **Entscheidung:** Die React-Oberfläche des Clients bearbeitet ausschließlich `client/entities/`, FastAPI liefert sie im selben Container aus.
+- **Grund:** Der Client bleibt der einzige schreibende Prozess, und es braucht weder eine Datenbank noch einen weiteren Service oder CORS.
+- **Preis:** Änderungen und Löschungen erreichen das Backend nicht, neue Einträge erst beim nächsten Start des Clients.

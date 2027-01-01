@@ -14,3 +14,7 @@ __pycache__/
 .idea/
 .vscode/
 .DS_Store
+
+# UI
+node_modules/
+client/ui/dist/

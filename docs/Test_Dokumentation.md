@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-10` (52 Testfälle `TC-001` bis `TC-052`, 72 ausgeführte Durchläufe in 17 Testdateien)
+**Stand:** `fapi-2` bis `fapi-11` (59 Testfälle `TC-001` bis `TC-059`, 82 ausgeführte Durchläufe in 18 Testdateien)
 
 ---
 
@@ -42,13 +42,14 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-5.2** | Befehlsverfolgung, Bestätigung, Audit-Log | `TC-034`, `TC-035`, `TC-037`–`TC-040` | Unit, Integration |
 | **FR-6.1** | Gateway-Simulator mit Störungen | `TC-048`–`TC-052` | Unit, Integration |
 | **Client-Container** | Entitäten, Schlüssel, Registrierung, Weiterleitung | `TC-041`–`TC-047` | Unit |
+| **Client-Weboberfläche** | CRUD auf `client/entities`, Anmeldung, Prüfungen | `TC-053`–`TC-059` | Unit |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-052`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-059`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -136,10 +137,20 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 ### 3.17 `tests/test_simulator_integration.py` (FR-6.1, FR-2.1, FR-4.1)
 - **`TC-052`** (`test_simulated_pressure_drop_opens_and_resolves_alert`): Simulator → Mosquitto → Backend → TimescaleDB im Zeitraffer, der Alarm öffnet sich genau einmal und löst sich auf. Wird ohne Mosquitto übersprungen.
 
+### 3.18 `tests/test_client_ui.py` (Client-Weboberfläche)
+- **`TC-053`** (`test_ui_api_requires_its_own_key`): Ohne oder mit falschem Schlüssel `401`, auch mit dem Schlüssel einer Entität. Ein leerer `UI_API_KEY` sperrt die API.
+- **`TC-054`** (`test_crud_changes_folder_and_json`): Anlegen, Ändern und Löschen wirken auf Ordner und `entity.json`. Die `.env` ist geschützt, Schlüssel erscheinen nicht in Antworten, gleiche Namen überschreiben nichts.
+- **`TC-055`** (`test_invalid_input_names_the_fields`): Ungültige Eingaben, unbekannte Zuordnungen und doppelte Seriennummern nennen das Feld und ändern nichts.
+- **`TC-056`** (`test_relations_are_protected`): Verwendete Entitäten sind nicht löschbar, Zuordnungen nach der Registrierung nicht änderbar.
+- **`TC-057`** (`test_broken_files_and_deleted_examples`): Defekte Dateien werden angezeigt und sind löschbar, gelöschte Beispiele kehren nicht zurück.
+- **`TC-058`** (`test_ui_is_served_next_to_the_api`): Oberfläche und API teilen sich einen Port, Dateien außerhalb des Builds sind nicht abrufbar.
+- **`TC-059`** (`test_folder_names_are_safe`, 4 parametrisierte Fälle): Ordnernamen enthalten keine Umlaute und keine Pfade.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
 - **Zusammenspiel der Container:** `scripts/demo_check.py` prüft in der CI den kompletten Stack mit leerer Datenbank: Live-Daten, Befehlsbestätigung und einen Alarm samt Auflösung. Broker- und Datenbankausfälle sind dort nicht abgedeckt.
+- **React-Komponenten:** Es gibt keine automatisierten Oberflächentests. Die CI baut die Oberfläche nur, einschließlich Typprüfung.
 - **Testabdeckung:** Sie wird nicht gemessen.
