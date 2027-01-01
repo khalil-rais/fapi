@@ -2,6 +2,7 @@ from app.models.alert import Alert
 from app.models.building import Building
 from app.models.command import Command
 from app.models.enums import (
+    AlertRule,
     AlertSeverity,
     AlertStatus,
     CommandStatus,
@@ -14,6 +15,7 @@ from app.models.telemetry import Telemetry
 
 __all__ = [
     "Alert",
+    "AlertRule",
     "AlertSeverity",
     "AlertStatus",
     "Building",

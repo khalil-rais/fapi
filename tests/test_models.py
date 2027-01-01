@@ -22,6 +22,7 @@ def test_expected_relational_indexes_exist() -> None:
         "ix_gateways_status",
         "ix_alerts_heating_system_id_status",
         "ix_alerts_heating_system_id_rule_code_status",
+        "uq_alerts_open",
         "ix_commands_heating_system_id_created_at",
         "ix_commands_gateway_id_status",
         "ix_telemetry_heating_system_id_timestamp_desc",

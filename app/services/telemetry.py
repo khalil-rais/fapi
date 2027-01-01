@@ -19,6 +19,10 @@ class TelemetryRepo(Protocol):
     ) -> bool: ...
 
 
+class TelemetryEvaluator(Protocol):
+    async def evaluate_telemetry(self, system_id: uuid.UUID, sample: TelemetryPayload) -> None: ...
+
+
 def parse_gateway_id(topic: str) -> uuid.UUID | None:
     """Extrahiert gateway_id aus `gateways/{gateway_id}/telemetry`."""
     parts = topic.split("/")
@@ -31,8 +35,9 @@ def parse_gateway_id(topic: str) -> uuid.UUID | None:
 
 
 class TelemetryService:
-    def __init__(self, repo: TelemetryRepo) -> None:
+    def __init__(self, repo: TelemetryRepo, evaluator: TelemetryEvaluator | None = None) -> None:
         self._repo = repo
+        self._evaluator = evaluator
 
     async def ingest_mqtt_message(self, topic: str, raw_payload: bytes) -> bool:
         gateway_id = parse_gateway_id(topic)
@@ -74,4 +79,6 @@ class TelemetryService:
                     "measured_at": payload.timestamp.isoformat(),
                 },
             )
+        elif self._evaluator is not None:
+            await self._evaluator.evaluate_telemetry(gateway.heating_system_id, payload)
         return inserted

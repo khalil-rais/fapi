@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`  
 
 ---
 
@@ -16,15 +16,16 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 14):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 15):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
 > - **`fapi-4`:** Anlagen- und Gateway-Verwaltung (CRUD, Archivierung, Filter, Paginierung sowie Unit- und Integrationstests)
 > - **`fapi-5`:** Telemetrieaufnahme über MQTT mit Validierung, Idempotenz und Speicherung in einer Hypertable
 > - **`fapi-6`:** Zeitgruppierte Telemetrie-Abfragen sowie Effizienz- und CO₂-Berichte über die REST-API
+> - **`fapi-7`:** Störungserkennung mit Alarm-Lebenszyklus und Gateway-Überwachung
 >
-> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Alarmierung und Befehlsversand folgen ab `fapi-7` (siehe `Umsetzungsschritte.md`). Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
+> Die Tabelle für Befehle existiert bereits, wird aber noch von keiner Logik genutzt. Der Befehlsversand folgt mit `fapi-8` (siehe `Umsetzungsschritte.md`). Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
 ---
 
@@ -143,7 +144,7 @@ Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erla
 app/
 ├── main.py            Anwendungsfabrik, Exception-Handler, Auf- und Abbau der Verbindungen
 ├── api/               HTTP-Endpunkte
-│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, analytics, meta)
+│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, analytics, alerts, meta)
 ├── schemas/           Pydantic-Modelle für Request-Validierung und Response-Serialisierung
 ├── services/          Geschäftslogik, fachliche Prüfungen und Domänen-Exceptions
 ├── repositories/      Datenbankzugriffe (SQLAlchemy-Abfragen und Transaktionen)
@@ -204,6 +205,8 @@ Die Konfiguration erfolgt über Umgebungsvariablen oder eine lokale `.env`-Datei
 | `MQTT_HOST` | `localhost` | Broker-Host |
 | `MQTT_PORT` | `1883` | Broker-Port |
 | `READINESS_TIMEOUT_SECONDS` | `2` | Maximale Dauer der Datenbankprüfung in `/ready` |
+| `GATEWAY_TIMEOUT_MINUTES` | `5` | Zeit ohne Telemetrie, nach der ein Gateway als ausgefallen gilt |
+| `GATEWAY_CHECK_INTERVAL_SECONDS` | `30` | Abstand zwischen zwei Gateway-Prüfungen |
 | `API_KEY` | `dev-api-key` | Schlüssel für `/api/v1`; außerhalb der lokalen Entwicklung zwingend ändern |
 
 Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:5432`, `mosquitto:1883`). `POSTGRES_PORT` und `MQTT_PORT` ändern dort nur den auf dem Host veröffentlichten Port.
@@ -294,14 +297,14 @@ Das relationale Datenbankschema und die Datenbankschicht sind mit **SQLAlchemy**
 - **Alembic** ist das Migrationswerkzeug, das auf den SQLAlchemy-Modellen aufsetzt und Schema-Änderungen reproduzierbar einspielt.
 
 ### 11.4 Datenbankschema
-Die Migration `0001_initial_schema` legt die fünf relationalen Tabellen an, `0002_telemetry_hypertable` ergänzt die Zeitreihentabelle `telemetry`:
+Die Migration `0001_initial_schema` legt die fünf relationalen Tabellen an, `0002_telemetry_hypertable` ergänzt die Zeitreihentabelle `telemetry`. `0003_alert_deduplication` erweitert `alerts` um `gateway_id` und den eindeutigen Index für offene Alarme:
 
 | Tabelle | Inhalt | Verweist auf |
 | :--- | :--- | :--- |
 | `buildings` | Gebäude mit Adresse und Archivstatus | – |
 | `heating_systems` | Heizungsanlagen mit Typ, Nennleistung und Vorlauf-Solltemperatur | `buildings` |
 | `gateways` | IoT-Gateways mit eindeutiger Seriennummer, Status, Firmware und `last_seen_at` | `heating_systems` |
-| `alerts` | Alarme mit Regelcode, Schweregrad, Status und Zeitpunkten | `heating_systems` |
+| `alerts` | Alarme mit Regelcode, Schweregrad, Status und Zeitpunkten | `heating_systems`, `gateways` (optional) |
 | `commands` | Befehle mit JSONB-Payload, Status und Zeitpunkten | `heating_systems`, `gateways` |
 | `telemetry` | Zeitgestempelte Messwerte (Hypertable, siehe Kapitel 13.4) | `heating_systems`, `gateways` |
 
@@ -336,7 +339,7 @@ buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ─┬─ n comman
 | `buildings` | `is_archived` |
 | `heating_systems` | `building_id`; `system_type`; `is_archived` |
 | `gateways` | `heating_system_id`; `status`; `serial_number` (eindeutig) |
-| `alerts` | `(heating_system_id, status)`; `(heating_system_id, rule_code, status)` |
+| `alerts` | `(heating_system_id, status)`; `(heating_system_id, rule_code, status)`; `(heating_system_id, rule_code, gateway_id)` (eindeutig, nur offene Alarme) |
 | `commands` | `(heating_system_id, created_at)`; `(gateway_id, status)` |
 | `telemetry` | `(heating_system_id, timestamp DESC)`; `timestamp DESC` (von TimescaleDB angelegt) |
 
@@ -357,10 +360,11 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | `POST /api/v1/gateways`, `GET /api/v1/gateways`, `GET/PATCH /api/v1/gateways/{id}` | Ja | Gateway-Provisionierung, Status-/Firmware-Updates, Filter (`heating_system_id`, `status`) und Paginierung |
 | `GET /api/v1/heating-systems/{id}/telemetry` | Ja | Rohe oder zeitgruppierte Messwerte (siehe Kapitel 14.1) |
 | `GET /api/v1/heating-systems/{id}/efficiency` | Ja | Effizienz- und CO₂-Bericht (siehe Kapitel 14.2) |
+| `GET /api/v1/alerts`, `GET /api/v1/alerts/{id}`, `POST /api/v1/alerts/{id}/acknowledge` | Ja | Alarme auflisten, abrufen und bestätigen (siehe Kapitel 15.4) |
 | `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
 
-Die Listen-Endpunkte für Gebäude, Heizungsanlagen und Gateways liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
+Die Listen-Endpunkte für Gebäude, Heizungsanlagen, Gateways und Alarme liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
 
 ### 12.2 API-Key
 Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
@@ -392,6 +396,7 @@ Gateway ──► Mosquitto ──► mqtt/client.py ──► services/telemetr
 2. Der MQTT-Client läuft in einem eigenen Thread. `app/main.py` übergibt jede Nachricht mit `asyncio.run_coroutine_threadsafe` an die Event-Loop der Anwendung und öffnet dafür eine eigene Datenbank-Session.
 3. `TelemetryService` liest die Gateway-ID aus dem Topic, validiert die Nachricht und sucht das Gateway.
 4. `TelemetryRepository` speichert den Messwert und aktualisiert das Gateway in einer Transaktion.
+5. `AlertService` wertet neu gespeicherte Messwerte auf Störungen aus (siehe Kapitel 15).
 
 ### 13.2 Nachrichtenformat
 Topic: `gateways/{gateway_id}/telemetry`, wobei `gateway_id` die UUID aus der REST-API ist, nicht die Seriennummer. Alle Felder sind Pflicht:
@@ -417,7 +422,7 @@ Topic: `gateways/{gateway_id}/telemetry`, wobei `gateway_id` die UUID aus der RE
 | Gleicher Zeitstempel für dieselbe Anlage | Der erste Wert bleibt erhalten, das Duplikat wird ignoriert | `INFO` |
 | Älterer Zeitstempel (unsortiert) | Gespeichert, `last_seen_at` bleibt unverändert | – |
 
-Jede gültige Nachricht setzt das Gateway auf `online`. Die Rückstellung auf `offline` bei ausbleibenden Nachrichten folgt mit dem Heartbeat-Timeout in `fapi-7`.
+Jede gültige Nachricht setzt das Gateway auf `online`. Bleiben Nachrichten aus, setzt die Gateway-Überwachung es auf `offline` (siehe Kapitel 15.3).
 
 ### 13.4 Speicherung
 `telemetry` ist eine Hypertable, die TimescaleDB nach `timestamp` in Chunks von 7 Tagen aufteilt. Der Primärschlüssel `(heating_system_id, timestamp)` sorgt zusammen mit `ON CONFLICT DO NOTHING` für die Idempotenz.
@@ -509,3 +514,51 @@ Besonders zu prüfen ist `heat_pump`: `energy_kwh` ist die aufgenommene Energie,
 ### 14.4 Bekannte Grenzen
 - **Keine Begrenzung des Zeitraums:** Lange Zeiträume mit `interval=raw` können sehr große Antworten erzeugen, da es keine Paginierung gibt.
 - **Berechnung bei jeder Anfrage:** Ergebnisse werden nicht vorberechnet. Bei großen Datenmengen wären Continuous Aggregates der nächste Schritt.
+
+---
+
+## 15. Störungserkennung und Alarme
+
+### 15.1 Regeln
+
+| `rule_code` | Schweregrad | Löst aus | Löst sich auf |
+| :--- | :--- | :--- | :--- |
+| `low_pressure` | `critical` | Druck unter 1,0 bar | Druck ab 1,1 bar |
+| `flow_temp_below_target` | `warning` | Vorlauf mindestens 15 Minuten ununterbrochen mehr als 5 K unter Sollwert, bei aktivem Wärmeerzeuger | Vorlauf bei aktivem Wärmeerzeuger höchstens 5 K unter Sollwert, oder Sollwert entfernt |
+| `gateway_timeout` | `warning` | Keine Telemetrie seit `GATEWAY_TIMEOUT_MINUTES` | Gateway sendet wieder |
+
+Der Abstand zwischen 1,0 und 1,1 bar verhindert, dass ein Druck am Grenzwert ständig neue Alarme erzeugt. Die 15 Minuten verhindern Fehlalarme beim Aufheizen. Diese Werte sind Projektannahmen und stehen in `app/services/alert_rules.py`. Anlagen ohne `target_flow_temp_c` werden auf die Vorlauftemperatur nicht geprüft.
+
+### 15.2 Lebenszyklus
+
+```text
+active ──(Bestätigung)──► acknowledged
+   │                           │
+   └──────(Normalisierung)─────┴──► resolved
+```
+
+- **Deduplizierung:** Pro Anlage und Regel, beim Timeout zusätzlich pro Gateway, gibt es höchstens einen offenen Alarm. Das sichert der eindeutige Index `uq_alerts_open` auch bei gleichzeitiger Verarbeitung. Bestätigte Alarme gelten weiter als offen.
+- **Erneute Störung:** Nach dem Auflösen entsteht ein neuer Alarm, der alte bleibt als Historie erhalten.
+- **Nicht ausgewertet werden** Duplikate, ältere nachgelieferte Messwerte und Messwerte archivierter Anlagen.
+
+### 15.3 Gateway-Überwachung
+`GatewayMonitor` läuft als Hintergrundaufgabe der API. Er setzt stumme Gateways auf `offline`, öffnet Alarme und löst sie wieder auf.
+
+- Geprüft wird erst, wenn die API mindestens einen Timeout lang mit dem Broker verbunden war. So meldet ein Neustart oder Broker-Ausfall nicht alle Gateways als gestört.
+- Gateways, die noch nie gesendet haben, lösen keinen Alarm aus.
+- Ein Datenbankfehler wird protokolliert, die Überwachung läuft weiter.
+
+### 15.4 Endpunkte
+
+```bash
+curl -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/alerts?status=active&severity=critical"
+curl -X POST -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/alerts/<id>/acknowledge"
+```
+
+Filter sind `heating_system_id`, `status` und `severity`. Wiederholtes Bestätigen liefert `200` und behält den ersten Zeitpunkt. Aufgelöste Alarme ergeben `409`, unbekannte `404`.
+
+### 15.5 Bekannte Grenzen
+- **Keine Benachrichtigung:** Alarme sind nur über die API und im Log sichtbar.
+- **Messzeit statt Empfangszeit:** `last_seen_at` enthält den Zeitstempel des Gateways. Geht dessen Uhr um mehr als den Timeout nach, gilt es trotz Telemetrie als ausgefallen.
+- **Archivierte Anlagen:** Bereits offene Druck- und Vorlaufalarme bleiben nach der Archivierung offen.
+- **Fehler bei der Auswertung:** Schlägt sie nach dem Speichern fehl, wird sie nicht wiederholt. Erst der nächste Messwert wird wieder geprüft.

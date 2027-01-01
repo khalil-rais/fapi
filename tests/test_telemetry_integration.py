@@ -72,7 +72,7 @@ async def test_telemetry_hypertable_and_idempotent_ingestion() -> None:
             )
             await session.commit()
 
-        ts = datetime(2026, 12, 30, 15, 30, 0, tzinfo=UTC)
+        ts = datetime.now(UTC)
         payload = json.dumps(
             {
                 "timestamp": ts.isoformat(),

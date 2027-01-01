@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,11 +25,25 @@ class Alert(Base):
             "rule_code",
             "status",
         ),
+        # Höchstens ein offener Alarm je Störung, auch bei paralleler Verarbeitung.
+        Index(
+            "uq_alerts_open",
+            "heating_system_id",
+            "rule_code",
+            "gateway_id",
+            unique=True,
+            postgresql_where=text("status <> 'resolved'"),
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     heating_system_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("heating_systems.id", ondelete="CASCADE"), nullable=False
+    )
+    # Nur bei Störungen gesetzt, die ein einzelnes Gateway betreffen.
+    gateway_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("gateways.id", ondelete="CASCADE"), nullable=True
     )
     rule_code: Mapped[str] = mapped_column(String(80), nullable=False)
     severity: Mapped[AlertSeverity] = mapped_column(

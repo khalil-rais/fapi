@@ -1,4 +1,4 @@
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     mqtt_port: int = 1883
 
     readiness_timeout_seconds: float = 2.0
+    gateway_timeout_minutes: float = Field(default=5.0, gt=0)
+    gateway_check_interval_seconds: float = Field(default=30.0, gt=0)
     api_key: SecretStr = SecretStr("dev-api-key")
 
     @property
