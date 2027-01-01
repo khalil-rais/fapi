@@ -1,5 +1,7 @@
 *
 !app
+!alembic
+!alembic.ini
 !client
 !pyproject.toml
 !uv.lock

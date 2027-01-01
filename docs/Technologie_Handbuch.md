@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`  
 
 ---
 
@@ -16,7 +16,7 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 17):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 18):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
@@ -26,6 +26,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-7`:** Störungserkennung mit Alarm-Lebenszyklus und Gateway-Überwachung
 > - **`fapi-8`:** Fernoptimierung über MQTT-Befehle mit Statusverfolgung und Audit-Log
 > - **Client-Container:** Gebäude, Heizungsanlagen und Gateways auf der Anlagenseite (Kapitel 17)
+> - **`fapi-9`:** Simulator mit laufender Telemetrie und Störungen, automatische Migrationen beim Start
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -117,9 +118,12 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 | **TimescaleDB** | `timescaledb` | `timescale/timescaledb:2.17.2-pg17` | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
 | **Eclipse Mosquitto** | `mosquitto` | `eclipse-mosquitto:2.0` | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
 | **Client** | `client` | Eigenes Image (`client/Dockerfile`) | `8001` | HTTP / REST, MQTT | Entitäten der Anlagenseite (siehe Kapitel 17) |
+| **Simulator** | `simulator` | Wie `client` | – | MQTT | Simulierte Telemetrie und Störungen (siehe Kapitel 18) |
+| **Migration** | `migrate` | Wie `api` | – | PostgreSQL | Aktualisiert das Schema und beendet sich |
 
 ### 6.1 Startreihenfolge und Persistenz
-- Alle Services besitzen einen Healthcheck. `api` startet erst, wenn `timescaledb` und `mosquitto` als *healthy* gelten, `client` erst nach `api`.
+- Alle dauerhaften Services außer `simulator` besitzen einen Healthcheck.
+- Reihenfolge: `timescaledb` → `migrate` → `api` (benötigt auch `mosquitto`) → `client` → `simulator`.
 - Die Daten liegen in den Volumes `timescaledb-data` und `mosquitto-data` und bleiben nach `docker compose down` erhalten.
 - API- und Client-Container laufen mit einem Benutzer ohne Root-Rechte.
 
@@ -128,13 +132,15 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 | Befehl | Wirkung |
 | :--- | :--- |
 | `docker compose up -d --build --wait` | Stack bauen, starten und auf *healthy* warten |
-| `uv run alembic upgrade head` | Datenbankschema anlegen bzw. aktualisieren (siehe Kapitel 11) |
+| `docker compose stop simulator` | Simulierte Telemetrie anhalten |
 | `docker compose ps` | Status der Services anzeigen |
 | `docker compose logs -f api` | Logs der API verfolgen |
 | `docker compose down` | Stack stoppen, Daten bleiben erhalten |
 | `docker compose down -v` | Stack stoppen und **alle Daten löschen** |
 
-**Wichtig:** Migrationen werden beim Start des Stacks nicht automatisch ausgeführt. Nach dem ersten Start, nach `docker compose down -v` und nach jeder neuen Migration ist `uv run alembic upgrade head` auf dem Host auszuführen. Das API-Image enthält die Alembic-Dateien nicht.
+**Migrationen:** Der Service `migrate` führt bei `docker compose up` automatisch `alembic upgrade head` aus. Schlägt das fehl, startet die API nicht; die Ursache zeigt `docker compose logs migrate`. Nach einer neuen Migration ist `docker compose up -d --build` nötig. Ohne Container geht weiterhin `uv run alembic upgrade head`.
+
+**Nach `docker compose down -v`:** Der Client registriert seine Entitäten beim nächsten Start neu.
 
 ### 6.3 Sicherheitshinweis
 Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erlaubt anonymen Zugriff ohne TLS, und für Datenbankpasswort und API-Key gelten öffentlich bekannte Standardwerte. Die Ports sind deshalb ausschließlich an `127.0.0.1` gebunden.
@@ -211,6 +217,9 @@ Die Konfiguration erfolgt über Umgebungsvariablen oder eine lokale `.env`-Datei
 | `READINESS_TIMEOUT_SECONDS` | `2` | Maximale Dauer der Datenbankprüfung in `/ready` |
 | `GATEWAY_TIMEOUT_MINUTES` | `5` | Zeit ohne Telemetrie, nach der ein Gateway als ausgefallen gilt |
 | `GATEWAY_CHECK_INTERVAL_SECONDS` | `30` | Abstand zwischen zwei Gateway-Prüfungen |
+| `SIMULATOR_INTERVAL_SECONDS` | `5` | Sendeintervall des Simulators |
+| `SIMULATOR_FAULT_INTERVAL_SECONDS` | `300` | Mittlerer Abstand der Störungen je Anlage, `0` schaltet sie ab |
+| `SIMULATOR_TIMEZONE` | `Europe/Berlin` | Ortszeit für Tagesgang und Nachtabsenkung |
 | `API_KEY` | `dev-api-key` | Schlüssel für `/api/v1`; außerhalb der lokalen Entwicklung zwingend ändern |
 
 Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:5432`, `mosquitto:1883`). `POSTGRES_PORT` und `MQTT_PORT` ändern dort nur den auf dem Host veröffentlichten Port.
@@ -262,7 +271,7 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run mypy` | Typprüfung (strict) |
 | `uv run alembic check` | Prüfen, ob Modelle und Datenbankschema übereinstimmen (benötigt laufende Datenbank) |
 
-Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist für Befehle automatisiert getestet, für Telemetrie lässt er sich wie in Kapitel 13.6 manuell prüfen. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
+Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist für Befehle und Telemetrie automatisiert getestet. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
 
 ---
 
@@ -693,9 +702,60 @@ curl -H "X-API-Key: dev-client-gaskessel" http://localhost:8001/api/v1/heating-s
 Das Backend sendet Befehle über MQTT (FR-5.1). Der Client führt sie aus, speichert sie in der `entity.json` der Anlage und antwortet auf `commands/ack`. Wiederholt zugestellte Befehle werden an `command_id` erkannt und nicht erneut ausgeführt.
 
 ### 17.4 Bekannte Grenzen
-- **Keine Telemetrie:** Der Client sendet noch keine Messwerte, seine Gateways bleiben daher `offline`. Das folgt mit `fapi-9`.
+- **Keine eigene Telemetrie:** Messwerte sendet nur der Simulator (siehe Kapitel 18). Ohne ihn werden die Gateways `offline`.
 - **HTTP nur vorbereitet:** Das Backend ruft die HTTP-Endpunkte des Clients derzeit nicht selbst auf.
 - **Ein Backend-Schlüssel:** Das Backend kennt nur einen gemeinsamen `API_KEY`. Eigene Schlüssel je Entität sind auf Client-Seite möglich, im Backend aber noch nicht.
 - **Keine Übertragung von Einstellungen:** Änderungen per `PATCH` oder in der Datei gehen nach der Registrierung nicht an das Backend.
 - **Gelöschte Laufzeitdaten:** Ohne `client/entities/` registriert sich der Client neu. Gebäude und Anlagen entstehen dann doppelt, Gateways werden wegen ihrer Seriennummer mit `409` abgelehnt.
 - **Linux:** Der Container schreibt mit der Benutzer-ID 1000, `client/entities/` muss für sie beschreibbar sein.
+
+---
+
+## 18. Gateway-Simulator
+
+`python -m client.simulator` läuft als Service `simulator`. Er sendet alle 5 Sekunden Telemetrie für jedes registrierte Gateway des Clients. Weitere Anlagen entstehen wie in Kapitel 17.1 beschrieben durch neue Ordner.
+
+### 18.1 Zusammenspiel
+
+```text
+Backend ──(Befehl)──► client ──(Bestätigung)──► Backend
+                        │ speichert Sollwert
+                        ▼
+                   entity.json ──► simulator ──(Telemetrie)──► Backend
+```
+
+Befehle bestätigt der Client. Der Simulator liest die `entity.json` vor jeder Messung (nur lesend), ein neuer Sollwert wirkt daher ab der nächsten Messung auf den Vorlauf.
+
+### 18.2 Anlagenmodell
+
+| Größe | Verhalten |
+| :--- | :--- |
+| Vorlauf | Pendelt um den Sollwert: Brenner an bei 3 K darunter, aus bei 3 K darüber. Die Nachtabsenkung senkt den Sollwert im Zeitfenster |
+| Rücklauf | Bei aktivem Brenner 15 K unter Vorlauf, bei Wärmepumpen 6 K |
+| Außentemperatur | Winterlicher Tagesgang zwischen -1 und 7 °C |
+| Energie | 60 % der Nennleistung bei aktivem Brenner, bei Wärmepumpen der aufgenommene Strom. Nicht zugestellter Verbrauch zählt zur nächsten Messung |
+| Druck | 1,6 bar |
+
+Das Modell ist stark vereinfacht und nur für Demo und Tests gedacht.
+
+**Störung:** Im Mittel alle 5 Minuten je Anlage fällt der Druck für 2 Minuten auf 0,7 bar. Der Alarm `low_pressure` öffnet sich und löst sich danach auf. Für eine kürzere Wartezeit: `SIMULATOR_FAULT_INTERVAL_SECONDS=60 docker compose up -d`.
+
+### 18.3 Demo
+
+```bash
+docker compose up -d --build --wait
+
+# Alarme ansehen (der erste erscheint nach etwa 3 bis 8 Minuten)
+curl -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/alerts"
+
+# Anlagen-ID ermitteln und Sollwert ändern
+curl -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/heating-systems"
+curl -X POST -H "X-API-Key: dev-api-key" -H "Content-Type: application/json" \
+  "http://localhost:8000/api/v1/heating-systems/<id>/commands" \
+  -d '{"command_type":"set_flow_temperature","parameters":{"target_flow_temp_c":70},"issued_by":"demo"}'
+```
+
+### 18.4 Bekannte Grenzen
+- **Datenmenge:** Je Gateway entstehen rund 17.000 Messwerte pro Tag, eine Aufbewahrungsfrist gibt es nicht.
+- **Nur Druckabfälle:** Andere Störungen werden nicht simuliert. Ein Gateway-Ausfall lässt sich mit `docker compose stop simulator` auslösen.
+- **Neustart:** Der Simulator beginnt dann wieder nahe am Sollwert und ohne laufende Störung.

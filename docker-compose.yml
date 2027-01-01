@@ -5,7 +5,7 @@ name: thermopilot
 services:
   api:
     build: .
-    environment:
+    environment: &api-environment
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       POSTGRES_HOST: timescaledb
       POSTGRES_PORT: 5432
@@ -21,6 +21,8 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       timescaledb:
         condition: service_healthy
       mosquitto:
@@ -32,6 +34,15 @@ services:
       retries: 3
       start_period: 10s
     restart: unless-stopped
+
+  # Bringt das Datenbankschema auf den aktuellen Stand und beendet sich.
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-environment
+    depends_on:
+      timescaledb:
+        condition: service_healthy
 
   client:
     build:
@@ -59,6 +70,27 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+    restart: unless-stopped
+
+  # Sendet Telemetrie für die Gateways des Clients. Anhalten: docker compose stop simulator
+  simulator:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    command: ["python", "-m", "client.simulator"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENTITIES_DIR: /srv/entities
+      MQTT_HOST: mosquitto
+      MQTT_PORT: 1883
+      SIMULATOR_INTERVAL_SECONDS: ${SIMULATOR_INTERVAL_SECONDS:-5}
+      SIMULATOR_FAULT_INTERVAL_SECONDS: ${SIMULATOR_FAULT_INTERVAL_SECONDS:-300}
+      SIMULATOR_TIMEZONE: ${SIMULATOR_TIMEZONE:-Europe/Berlin}
+    volumes:
+      - ./client/entities:/srv/entities:ro
+    depends_on:
+      client:
+        condition: service_healthy
     restart: unless-stopped
 
   timescaledb:
