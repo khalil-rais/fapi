@@ -27,6 +27,10 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = ["-v"]
+markers = [
+    "test_id(id): Eindeutige Test-ID für die Nachverfolgbarkeit in der Test-Dokumentation",
+]
 
 [tool.ruff]
 line-length = 100

@@ -1,12 +1,16 @@
+import pytest
+
 import app.models  # noqa: F401
 from app.db.base import Base
 
 
+@pytest.mark.test_id("TC-011")
 def test_all_expected_tables_are_registered() -> None:
     expected = {"buildings", "heating_systems", "gateways", "alerts", "commands", "telemetry"}
     assert expected == set(Base.metadata.tables.keys())
 
 
+@pytest.mark.test_id("TC-012")
 def test_expected_relational_indexes_exist() -> None:
     indexes = {index.name for table in Base.metadata.tables.values() for index in table.indexes}
     expected_indexes = {

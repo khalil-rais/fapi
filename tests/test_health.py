@@ -36,6 +36,7 @@ def make_client(database: FakeDatabase, mqtt: FakeMqtt) -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.test_id("TC-001")
 def test_health_is_independent_of_dependencies() -> None:
     client = make_client(FakeDatabase(OSError("down")), FakeMqtt(connected=False))
     response = client.get("/health")
@@ -43,12 +44,14 @@ def test_health_is_independent_of_dependencies() -> None:
     assert response.json() == {"status": "ok"}
 
 
+@pytest.mark.test_id("TC-002")
 def test_ready_when_all_dependencies_are_available() -> None:
     response = make_client(FakeDatabase(), FakeMqtt()).get("/ready")
     assert response.status_code == 200
     assert response.json() == {"status": "ready", "checks": {"database": "ok", "mqtt": "ok"}}
 
 
+@pytest.mark.test_id("TC-003")
 @pytest.mark.parametrize(
     ("database", "mqtt", "checks"),
     [

@@ -58,6 +58,7 @@ def _valid_payload(ts: datetime) -> bytes:
     ).encode("utf-8")
 
 
+@pytest.mark.test_id("TC-016")
 def test_parse_gateway_id() -> None:
     gw_id = uuid.uuid4()
     assert parse_gateway_id(f"gateways/{gw_id}/telemetry") == gw_id
@@ -65,6 +66,7 @@ def test_parse_gateway_id() -> None:
     assert parse_gateway_id(f"gateways/{gw_id}/commands") is None
 
 
+@pytest.mark.test_id("TC-017")
 @pytest.mark.anyio
 async def test_ingest_valid_duplicate_and_out_of_order() -> None:
     gateway = _make_gateway()
@@ -89,6 +91,7 @@ async def test_ingest_valid_duplicate_and_out_of_order() -> None:
     assert gateway.last_seen_at == t2
 
 
+@pytest.mark.test_id("TC-018")
 @pytest.mark.anyio
 async def test_ingest_rejects_malformed_and_unknown_without_crashing() -> None:
     gateway = _make_gateway()

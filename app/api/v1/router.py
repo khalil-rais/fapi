@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from app.api.v1 import buildings, gateways, heating_systems
+from app.api.v1 import analytics, buildings, gateways, heating_systems
 from app.core.security import require_api_key
 
 router = APIRouter(
@@ -12,6 +12,7 @@ router = APIRouter(
 router.include_router(buildings.router)
 router.include_router(heating_systems.router)
 router.include_router(gateways.router)
+router.include_router(analytics.router)
 
 
 class ApiMetaResponse(BaseModel):

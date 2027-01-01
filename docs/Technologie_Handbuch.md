@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`  
 
 ---
 
@@ -16,14 +16,15 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 13):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 14):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
 > - **`fapi-4`:** Anlagen- und Gateway-Verwaltung (CRUD, Archivierung, Filter, Paginierung sowie Unit- und Integrationstests)
 > - **`fapi-5`:** Telemetrieaufnahme über MQTT mit Validierung, Idempotenz und Speicherung in einer Hypertable
+> - **`fapi-6`:** Zeitgruppierte Telemetrie-Abfragen sowie Effizienz- und CO₂-Berichte über die REST-API
 >
-> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Analysen, Alarmierung und Befehlsversand folgen ab `fapi-6` (siehe `Umsetzungsschritte.md`). Telemetrie ist bis dahin nur direkt in der Datenbank einsehbar, nicht über die REST-API.
+> Die Tabellen für Alarme und Befehle existieren bereits, werden aber noch von keiner Logik genutzt. Alarmierung und Befehlsversand folgen ab `fapi-7` (siehe `Umsetzungsschritte.md`). Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
 ---
 
@@ -142,7 +143,7 @@ Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erla
 app/
 ├── main.py            Anwendungsfabrik, Exception-Handler, Auf- und Abbau der Verbindungen
 ├── api/               HTTP-Endpunkte
-│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, meta)
+│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, analytics, meta)
 ├── schemas/           Pydantic-Modelle für Request-Validierung und Response-Serialisierung
 ├── services/          Geschäftslogik, fachliche Prüfungen und Domänen-Exceptions
 ├── repositories/      Datenbankzugriffe (SQLAlchemy-Abfragen und Transaktionen)
@@ -354,10 +355,12 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | `POST /api/v1/buildings`, `GET /api/v1/buildings`, `GET/PATCH /api/v1/buildings/{id}`, `POST /api/v1/buildings/{id}/archive` | Ja | Gebäude-CRUD, Filter (`city`, `is_archived`), Paginierung und Archivierung |
 | `POST /api/v1/heating-systems`, `GET /api/v1/heating-systems`, `GET/PATCH /api/v1/heating-systems/{id}`, `POST /api/v1/heating-systems/{id}/archive` | Ja | Heizungsanlagen-CRUD, Filter (`building_id`, `system_type`, `is_archived`), Paginierung und Archivierung |
 | `POST /api/v1/gateways`, `GET /api/v1/gateways`, `GET/PATCH /api/v1/gateways/{id}` | Ja | Gateway-Provisionierung, Status-/Firmware-Updates, Filter (`heating_system_id`, `status`) und Paginierung |
+| `GET /api/v1/heating-systems/{id}/telemetry` | Ja | Rohe oder zeitgruppierte Messwerte (siehe Kapitel 14.1) |
+| `GET /api/v1/heating-systems/{id}/efficiency` | Ja | Effizienz- und CO₂-Bericht (siehe Kapitel 14.2) |
 | `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
 
-Listen-Endpunkte liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
+Die Listen-Endpunkte für Gebäude, Heizungsanlagen und Gateways liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
 
 ### 12.2 API-Key
 Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
@@ -438,3 +441,71 @@ docker compose exec -T timescaledb psql -U thermopilot -d thermopilot \
   -c "SELECT * FROM telemetry ORDER BY timestamp DESC LIMIT 5"
 ```
 
+---
+
+## 14. Betriebsanalysen und CO₂-/Effizienzberichte
+
+Beide Endpunkte erwarten die Parameter `from` und `to` als ISO-8601-Zeitstempel:
+
+- `from` ist eingeschlossen, `to` ausgeschlossen. Aneinandergrenzende Zeiträume zählen dadurch keinen Messwert doppelt.
+- Angaben ohne Zeitzone gelten als UTC. Bei einem Offset wie `+01:00` muss das `+` in der URL als `%2B` kodiert werden.
+- Liegt `from` nicht vor `to`, antwortet die API mit `422`, bei unbekannter Anlage mit `404`.
+
+### 14.1 Zeitgruppierte Telemetrie
+
+```bash
+curl -H "X-API-Key: dev-api-key" \
+  "http://localhost:8000/api/v1/heating-systems/<id>/telemetry?from=2026-12-29T00:00:00Z&to=2026-12-30T00:00:00Z&interval=1h"
+```
+
+| `interval` | Ergebnis |
+| :--- | :--- |
+| `raw` | Jeder Messwert einzeln |
+| `5m`, `1h` (Standard), `1d` | Zusammenfassung je Intervall mit `time_bucket` |
+
+Jeder Eintrag in `points` enthält:
+
+| Feld | Bedeutung |
+| :--- | :--- |
+| `bucket` | Beginn des Intervalls, bei `raw` der Messzeitpunkt |
+| `avg_flow_temp_c`, `avg_return_temp_c`, `avg_outdoor_temp_c`, `avg_pressure_bar` | Mittelwerte |
+| `total_energy_kwh` | Summe des Energieverbrauchs |
+| `active_ratio` | Anteil der Messwerte mit aktivem Wärmeerzeuger (0 bis 1) |
+| `sample_count` | Anzahl der Messwerte |
+
+Intervalle ohne Messwerte fehlen in der Antwort. Tagesintervalle beginnen um 00:00 Uhr UTC, nicht um Mitternacht deutscher Zeit.
+
+### 14.2 Effizienzbericht
+
+```bash
+curl -H "X-API-Key: dev-api-key" \
+  "http://localhost:8000/api/v1/heating-systems/<id>/efficiency?from=2026-12-29T00:00:00Z&to=2026-12-30T00:00:00Z"
+```
+
+| Kennzahl | Berechnung |
+| :--- | :--- |
+| `avg_delta_t_c` | Mittelwert von `flow_temp_c - return_temp_c`; `null` ohne Messwerte |
+| `runtime_hours` | Summe der Zeiten, in denen der Wärmeerzeuger aktiv war |
+| `total_energy_kwh` | Summe von `energy_kwh` |
+| `estimated_co2_kg` | `total_energy_kwh` × Emissionsfaktor des Anlagentyps |
+
+**Laufzeit:** Der Status eines Messwerts gilt bis zum nächsten Messwert. Liegen mehr als 15 Minuten dazwischen, gilt das als Datenausfall und zählt nicht zur Laufzeit. Bei Ausfällen ist der Wert daher eher zu niedrig als zu hoch.
+
+**Energie:** Die Summe ist nur korrekt, wenn Gateways in `energy_kwh` den Verbrauch seit der letzten Messung senden, nicht einen fortlaufenden Zählerstand.
+
+### 14.3 Emissionsfaktoren
+
+| Anlagentyp | kg CO₂ pro kWh |
+| :--- | :--- |
+| `gas` | 0,201 |
+| `district_heating` | 0,150 |
+| `heat_pump` | 0,120 |
+| `hybrid` | 0,160 |
+
+Die Werte sind in `app/services/analytics.py` hinterlegt. Es sind vereinfachte Annahmen ohne Quellennachweis, die vor einer fachlichen Verwendung (z. B. ESG-Berichte) durch belegte Faktoren ersetzt werden müssen.
+
+Besonders zu prüfen ist `heat_pump`: `energy_kwh` ist die aufgenommene Energie, bei Wärmepumpen also Strom. Der Faktor 0,120 passt eher zur erzeugten Wärme und unterschätzt die Emissionen vermutlich deutlich. Das betrifft anteilig auch `hybrid`.
+
+### 14.4 Bekannte Grenzen
+- **Keine Begrenzung des Zeitraums:** Lange Zeiträume mit `interval=raw` können sehr große Antworten erzeugen, da es keine Paginierung gibt.
+- **Berechnung bei jeder Anfrage:** Ergebnisse werden nicht vorberechnet. Bei großen Datenmengen wären Continuous Aggregates der nächste Schritt.
