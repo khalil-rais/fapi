@@ -187,8 +187,7 @@ export function App() {
             />
           </section>
           <p className="mt-3 text-xs text-slate-500">
-            Gebäude und Heizungsanlagen werden direkt mit dem Backend synchronisiert; Gateways
-            registriert der Client beim nächsten Start.
+            Änderungen werden an das Backend gesendet und in <code>client/entities</code> gespeichert.
           </p>
         </main>
       )}

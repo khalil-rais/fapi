@@ -52,7 +52,12 @@ class HeatingSystemLookup(Protocol):
 class GatewayLookup(Protocol):
     async def get(self, gateway_id: uuid.UUID) -> Gateway | None: ...
     async def list(
-        self, *, limit: int, offset: int, heating_system_id: uuid.UUID | None = None
+        self,
+        *,
+        limit: int,
+        offset: int,
+        heating_system_id: uuid.UUID | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]: ...
 
 
@@ -126,8 +131,12 @@ class CommandService:
             gateway = await self._gateways.get(gateway_id)
             if gateway is None or gateway.heating_system_id != system_id:
                 raise NotFoundError(f"Gateway {gateway_id} gehört nicht zur Anlage {system_id}.")
+            if gateway.is_archived:
+                raise ConflictError(f"Gateway {gateway_id} ist archiviert.")
             return gateway.id
-        gateways, total = await self._gateways.list(limit=1, offset=0, heating_system_id=system_id)
+        gateways, total = await self._gateways.list(
+            limit=1, offset=0, heating_system_id=system_id, is_archived=False
+        )
         if total == 0:
             raise ConflictError(f"Heizungsanlage {system_id} hat kein Gateway.")
         if total > 1:

@@ -23,6 +23,7 @@ class GatewayRepo(Protocol):
         offset: int,
         heating_system_id: uuid.UUID | None = None,
         status: GatewayStatus | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]: ...
     async def update(self, gateway: Gateway, data: dict[str, Any]) -> Gateway: ...
 
@@ -54,9 +55,14 @@ class GatewayService:
         offset: int,
         heating_system_id: uuid.UUID | None = None,
         status: GatewayStatus | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]:
         return await self._repo.list(
-            limit=limit, offset=offset, heating_system_id=heating_system_id, status=status
+            limit=limit,
+            offset=offset,
+            heating_system_id=heating_system_id,
+            status=status,
+            is_archived=is_archived,
         )
 
     async def update(self, gateway_id: uuid.UUID, payload: GatewayUpdate) -> Gateway:
@@ -68,3 +74,10 @@ class GatewayService:
         if not data:
             return gateway
         return await self._repo.update(gateway, data)
+
+    async def archive(self, gateway_id: uuid.UUID) -> Gateway:
+        """Behält Befehle und Messwerte, gibt aber die Seriennummer wieder frei."""
+        gateway = await self.get(gateway_id)
+        return await self._repo.update(
+            gateway, {"is_archived": True, "status": GatewayStatus.OFFLINE}
+        )

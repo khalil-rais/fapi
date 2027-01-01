@@ -23,7 +23,10 @@ class GatewayRepository:
         return await self._session.get(Gateway, gateway_id)
 
     async def get_by_serial(self, serial_number: str) -> Gateway | None:
-        stmt = select(Gateway).where(Gateway.serial_number == serial_number)
+        """Sucht unter aktiven Gateways; nur dort ist die Seriennummer eindeutig."""
+        stmt = select(Gateway).where(
+            Gateway.serial_number == serial_number, Gateway.is_archived.is_(False)
+        )
         return await self._session.scalar(stmt)
 
     async def list(
@@ -33,6 +36,7 @@ class GatewayRepository:
         offset: int,
         heating_system_id: uuid.UUID | None = None,
         status: GatewayStatus | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]:
         stmt = select(Gateway)
         count_stmt = select(func.count()).select_from(Gateway)
@@ -40,6 +44,9 @@ class GatewayRepository:
         if heating_system_id is not None:
             stmt = stmt.where(Gateway.heating_system_id == heating_system_id)
             count_stmt = count_stmt.where(Gateway.heating_system_id == heating_system_id)
+        if is_archived is not None:
+            stmt = stmt.where(Gateway.is_archived.is_(is_archived))
+            count_stmt = count_stmt.where(Gateway.is_archived.is_(is_archived))
         if status is not None:
             stmt = stmt.where(Gateway.status == status)
             count_stmt = count_stmt.where(Gateway.status == status)

@@ -1,4 +1,4 @@
-"""Verwaltung für die UI: CRUD auf dem Ordner der Entitäten, ohne Aufruf des Backends."""
+"""Verwaltung für die UI: CRUD auf dem Ordner der Entitäten und am Backend."""
 
 import secrets
 from datetime import UTC, datetime
@@ -160,19 +160,31 @@ def _backend_create_payload(
 ) -> dict[str, Any]:
     payload = settings.model_dump(mode="json", exclude={"night_setback"})
     if kind_name == "heating-systems":
-        building = store.find(BUILDINGS, payload.pop("building"))
-        building_id = building.read().status.backend_id if building is not None else None
-        if building_id is None:
-            _reject(
-                409,
-                "Das gewählte Gebäude ist noch nicht am Backend registriert.",
-                {"building": "Gebäude ist noch nicht registriert."},
-            )
-        payload["building_id"] = str(building_id)
+        payload["building_id"] = _parent_backend_id(store, BUILDINGS, payload, "building")
+    elif kind_name == "gateways":
+        payload["heating_system_id"] = _parent_backend_id(
+            store, HEATING_SYSTEMS, payload, "heating_system"
+        )
     return payload
 
 
-_SYNCED_KINDS: set[KindName] = {"buildings", "heating-systems"}
+def _parent_backend_id(
+    store: EntityStore, kind: Kind[Any, Any], payload: dict[str, Any], field: str
+) -> str:
+    """Entfernt den Ordnernamen aus `payload` und liefert die zugehörige Backend-ID."""
+    parent = store.find(kind, payload.pop(field))
+    backend_id = _view(parent).backend_id if parent is not None else None
+    if backend_id is None:
+        message = "Noch nicht am Backend registriert."
+        _reject(
+            409, f"Die gewählte Zuordnung ist noch nicht registriert ({field}).", {field: message}
+        )
+    return str(backend_id)
+
+
+def _check_response(response: httpx2.Response) -> None:
+    if response.status_code >= 400:
+        _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
 
 
 # `async def` ohne await: Dateizugriffe laufen so nacheinander in der Event-Loop.
@@ -181,8 +193,7 @@ async def get_backend_meta(request: Request) -> dict[str, Any]:
     config: ClientSettings = request.app.state.settings
     key = config.new_entity_backend_api_key.get_secret_value()
     response = await _backend_request(request, "GET", "/api/v1/meta", key)
-    if response.status_code >= 400:
-        _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+    _check_response(response)
     data: dict[str, Any] = response.json()
     return data
 
@@ -200,18 +211,15 @@ async def create_entity(kind_name: KindName, values: Settings, request: Request)
     label = settings.serial_number if isinstance(settings, GatewaySettings) else values["name"]
     config: ClientSettings = request.app.state.settings
     key = config.new_entity_backend_api_key.get_secret_value()
-    backend_id: UUID | None = None
-    if kind_name in _SYNCED_KINDS:
-        payload = _backend_create_payload(store, kind_name, settings)
-        response = await _backend_request(
-            request, "POST", f"/api/v1/{kind_name}", key, json=payload
-        )
-        if response.status_code >= 400:
-            _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
-        backend_id = UUID(response.json()["id"])
+    payload = _backend_create_payload(store, kind_name, settings)
+    response = await _backend_request(request, "POST", f"/api/v1/{kind_name}", key, json=payload)
+    if response.status_code == 409 and isinstance(settings, GatewaySettings):
+        message = "Die Seriennummer ist im Backend bereits vergeben."
+        _reject(409, message, {"serial_number": "Bereits vergeben."})
+    _check_response(response)
+    backend_id = UUID(response.json()["id"])
     entity = store.create(kind, label, settings, key)
-    if backend_id is not None:
-        entity.update_status(backend_id=backend_id, last_sync_at=datetime.now(UTC), last_error=None)
+    entity.update_status(backend_id=backend_id, last_sync_at=datetime.now(UTC), last_error=None)
     return _view(entity)
 
 
@@ -233,7 +241,7 @@ async def update_entity(
             message = "Nach der Registrierung nicht mehr änderbar."
             _reject(409, message, dict.fromkeys(fixed, message))
     _check_relations(store, settings, name)
-    if kind_name in _SYNCED_KINDS and current.backend_id is not None:
+    if current.backend_id is not None:
         backend_changes = {k: v for k, v in changes.items() if k != "night_setback"}
         if backend_changes:
             config: ClientSettings = request.app.state.settings
@@ -245,10 +253,9 @@ async def update_entity(
                 key,
                 json=backend_changes,
             )
-            if response.status_code >= 400:
-                _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+            _check_response(response)
     entity.update_settings(changes)
-    if kind_name in _SYNCED_KINDS and current.backend_id is not None:
+    if current.backend_id is not None:
         entity.update_status(last_sync_at=datetime.now(UTC), last_error=None)
     return _view(entity)
 
@@ -270,14 +277,12 @@ async def delete_entity(kind_name: KindName, name: str, request: Request) -> Non
         ]
         if used_by:
             _reject(409, f"Wird noch verwendet von: {', '.join(used_by)}.")
-    if kind_name in _SYNCED_KINDS:
-        current = _view(entity)
-        if current.backend_id is not None:
-            config: ClientSettings = request.app.state.settings
-            key = _entity_backend_key(entity, config)
-            response = await _backend_request(
-                request, "POST", f"/api/v1/{kind_name}/{current.backend_id}/archive", key
-            )
-            if response.status_code >= 400 and response.status_code != 404:
-                _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+    backend_id = _view(entity).backend_id
+    if backend_id is not None:
+        key = _entity_backend_key(entity, request.app.state.settings)
+        response = await _backend_request(
+            request, "POST", f"/api/v1/{kind_name}/{backend_id}/archive", key
+        )
+        if response.status_code != 404:  # 404: Das Backend kennt den Eintrag nicht mehr.
+            _check_response(response)
     store.delete(entity)

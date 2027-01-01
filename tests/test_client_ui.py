@@ -10,7 +10,7 @@ from pydantic import SecretStr
 
 from client.config import ClientSettings
 from client.main import create_app
-from client.store import BUILDINGS, GATEWAYS, EntityStore, slugify
+from client.store import BUILDINGS, GATEWAYS, HEATING_SYSTEMS, EntityStore, slugify
 
 BUILDING = {"name": "Schule Süd", "address": "Weg 1", "city": "Alzenau", "postal_code": "63755"}
 SYSTEM = {
@@ -287,4 +287,60 @@ def test_heating_system_crud_syncs_with_backend(tmp_path: Path, store: EntitySto
         ),
         ("PATCH", f"/api/v1/heating-systems/{system_id}", {"target_flow_temp_c": 65}),
         ("POST", f"/api/v1/heating-systems/{system_id}/archive", None),
+    ]
+
+
+@pytest.mark.test_id("TC-063")
+def test_gateway_crud_syncs_with_backend(tmp_path: Path, store: EntityStore) -> None:
+    calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    gateway_id, system_id = str(uuid.uuid4()), uuid.uuid4()
+    create_status = [409, 500, 201]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append((request.method, request.url.path, json.loads(request.content or b"null")))
+        return httpx2.Response(
+            create_status.pop(0) if request.url.path == "/api/v1/gateways" else 200,
+            json={"id": gateway_id},
+        )
+
+    client = _client(tmp_path)
+    client.app.state.backend_http = httpx2.AsyncClient(  # type: ignore[attr-defined]
+        base_url="http://backend.test", transport=httpx2.MockTransport(handler)
+    )
+
+    # Ohne registrierte Anlage gibt es keine ID, auf die das Backend verweisen könnte.
+    rejected = client.post("/api/ui/gateways", json=GATEWAY)
+    assert rejected.status_code == 409
+    assert "heating_system" in rejected.json()["detail"]["fields"]
+    assert calls == []
+
+    system = store.find(HEATING_SYSTEMS, "gaskessel")
+    assert system is not None
+    system.update_status(backend_id=system_id)
+
+    # Lehnt das Backend ab, entsteht auch kein Ordner.
+    for expected in (409, 502):
+        assert client.post("/api/ui/gateways", json=GATEWAY).status_code == expected
+        assert store.find(GATEWAYS, "gw-9") is None
+    calls.clear()
+
+    created = client.post("/api/ui/gateways", json=GATEWAY)
+    assert created.json()["backend_id"] == gateway_id
+    url = "/api/ui/gateways/gw-9"
+    assert client.patch(url, json={"firmware_version": "2.0"}).status_code == 200
+    assert client.delete(url).status_code == 204
+    assert store.find(GATEWAYS, "gw-9") is None
+
+    assert calls == [
+        (
+            "POST",
+            "/api/v1/gateways",
+            {
+                "heating_system_id": str(system_id),
+                "serial_number": "GW-9",
+                "firmware_version": "1.0",
+            },
+        ),
+        ("PATCH", f"/api/v1/gateways/{gateway_id}", {"firmware_version": "2.0"}),
+        ("POST", f"/api/v1/gateways/{gateway_id}/archive", None),
     ]

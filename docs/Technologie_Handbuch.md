@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`, `fapi-19`  
 
 ---
 
@@ -29,6 +29,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-9`:** Simulator mit laufender Telemetrie und Störungen, automatische Migrationen beim Start
 > - **`fapi-10`:** CI-Pipeline, `README.md` und Architekturentscheidungen (`docs/architecture.md`)
 > - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
+> - **`fapi-19`:** Horizontales Menü mit Backend-Metadaten, Änderungen der Weboberfläche gehen direkt an das Backend, Archivierung von Gateways
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -329,13 +330,13 @@ Das relationale Datenbankschema und die Datenbankschicht sind mit **SQLAlchemy**
 - **Alembic** ist das Migrationswerkzeug, das auf den SQLAlchemy-Modellen aufsetzt und Schema-Änderungen reproduzierbar einspielt.
 
 ### 11.4 Datenbankschema
-Die Migration `0001_initial_schema` legt die fünf relationalen Tabellen an, `0002_telemetry_hypertable` ergänzt die Zeitreihentabelle `telemetry`. `0003_alert_deduplication` erweitert `alerts` um `gateway_id` und den eindeutigen Index für offene Alarme:
+Die Migration `0001_initial_schema` legt die fünf relationalen Tabellen an, `0002_telemetry_hypertable` ergänzt die Zeitreihentabelle `telemetry`. `0003_alert_deduplication` erweitert `alerts` um `gateway_id` und den eindeutigen Index für offene Alarme, `0004_gateway_archive` ergänzt `gateways` um `is_archived`:
 
 | Tabelle | Inhalt | Verweist auf |
 | :--- | :--- | :--- |
 | `buildings` | Gebäude mit Adresse und Archivstatus | – |
 | `heating_systems` | Heizungsanlagen mit Typ, Nennleistung und Vorlauf-Solltemperatur | `buildings` |
-| `gateways` | IoT-Gateways mit eindeutiger Seriennummer, Status, Firmware und `last_seen_at` | `heating_systems` |
+| `gateways` | IoT-Gateways mit Seriennummer, Status, Firmware, `last_seen_at` und Archivstatus | `heating_systems` |
 | `alerts` | Alarme mit Regelcode, Schweregrad, Status und Zeitpunkten | `heating_systems`, `gateways` (optional) |
 | `commands` | Befehle mit JSONB-Payload, Status und Zeitpunkten | `heating_systems`, `gateways` |
 | `telemetry` | Zeitgestempelte Messwerte (Hypertable, siehe Kapitel 13.4) | `heating_systems`, `gateways` |
@@ -370,7 +371,7 @@ buildings 1 ── n heating_systems 1 ─┬─ n gateways 1 ─┬─ n comman
 | :--- | :--- |
 | `buildings` | `is_archived` |
 | `heating_systems` | `building_id`; `system_type`; `is_archived` |
-| `gateways` | `heating_system_id`; `status`; `serial_number` (eindeutig) |
+| `gateways` | `heating_system_id`; `status`; `serial_number` (eindeutig, nur nicht archivierte) |
 | `alerts` | `(heating_system_id, status)`; `(heating_system_id, rule_code, status)`; `(heating_system_id, rule_code, gateway_id)` (eindeutig, nur offene Alarme) |
 | `commands` | `(heating_system_id, created_at)`; `(gateway_id, status)` |
 | `telemetry` | `(heating_system_id, timestamp DESC)`; `timestamp DESC` (von TimescaleDB angelegt) |
@@ -389,7 +390,7 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | `GET /api/v1/meta` | Ja | Name des Dienstes und API-Version |
 | `POST /api/v1/buildings`, `GET /api/v1/buildings`, `GET/PATCH /api/v1/buildings/{id}`, `POST /api/v1/buildings/{id}/archive` | Ja | Gebäude-CRUD, Filter (`city`, `is_archived`), Paginierung und Archivierung |
 | `POST /api/v1/heating-systems`, `GET /api/v1/heating-systems`, `GET/PATCH /api/v1/heating-systems/{id}`, `POST /api/v1/heating-systems/{id}/archive` | Ja | Heizungsanlagen-CRUD, Filter (`building_id`, `system_type`, `is_archived`), Paginierung und Archivierung |
-| `POST /api/v1/gateways`, `GET /api/v1/gateways`, `GET/PATCH /api/v1/gateways/{id}` | Ja | Gateway-Provisionierung, Status-/Firmware-Updates, Filter (`heating_system_id`, `status`) und Paginierung |
+| `POST /api/v1/gateways`, `GET /api/v1/gateways`, `GET/PATCH /api/v1/gateways/{id}`, `POST /api/v1/gateways/{id}/archive` | Ja | Gateway-Provisionierung, Status-/Firmware-Updates, Filter (`heating_system_id`, `status`, `is_archived`), Paginierung und Archivierung |
 | `GET /api/v1/heating-systems/{id}/telemetry` | Ja | Rohe oder zeitgruppierte Messwerte (siehe Kapitel 14.1) |
 | `GET /api/v1/heating-systems/{id}/efficiency` | Ja | Effizienz- und CO₂-Bericht (siehe Kapitel 14.2) |
 | `GET /api/v1/alerts`, `GET /api/v1/alerts/{id}`, `POST /api/v1/alerts/{id}/acknowledge` | Ja | Alarme auflisten, abrufen und bestätigen (siehe Kapitel 15.4) |
@@ -397,7 +398,9 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
 
-Die Listen-Endpunkte für Gebäude, Heizungsanlagen, Gateways, Alarme und Befehle liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
+Die Listen-Endpunkte für Gebäude, Heizungsanlagen, Gateways, Alarme und Befehle liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude, Heizungsanlagen und Gateways werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
+
+Ein archiviertes Gateway nimmt keine Befehle an (`409`), seine Telemetrie wird verworfen, und es löst keinen Ausfallalarm aus. Seine Seriennummer ist wieder frei: Dasselbe Gerät lässt sich als neues Gateway anlegen.
 
 ### 12.2 API-Key
 Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
@@ -682,7 +685,7 @@ client/
     └── gateways/gateway-gaskessel/ …
 ```
 
-Enthält `client/entities/` beim Start keinen der drei Unterordner, wird die Vorlage kopiert. Einzeln gelöschte Beispiele kehren daher nicht zurück. Weitere Entitäten entstehen über die Weboberfläche (Kapitel 19) oder durch neue Ordner. Registriert werden sie beim nächsten Start des Clients.
+Enthält `client/entities/` beim Start keinen der drei Unterordner, wird die Vorlage kopiert. Einzeln gelöschte Beispiele kehren daher nicht zurück. Weitere Entitäten entstehen über die Weboberfläche (Kapitel 19), die sie sofort registriert, oder durch neue Ordner, die der Client beim nächsten Start registriert.
 
 **`entity.json`** enthält zwei Bereiche:
 - `settings`: Einstellungen. Zuordnungen verweisen auf Ordnernamen (`building`, `heating_system`).
@@ -725,7 +728,7 @@ Das Backend sendet Befehle über MQTT (FR-5.1). Der Client führt sie aus, speic
 - **Keine eigene Telemetrie:** Messwerte sendet nur der Simulator (siehe Kapitel 18). Ohne ihn werden die Gateways `offline`.
 - **HTTP nur vorbereitet:** Das Backend ruft die HTTP-Endpunkte des Clients derzeit nicht selbst auf.
 - **Ein Backend-Schlüssel:** Das Backend kennt nur einen gemeinsamen `API_KEY`. Eigene Schlüssel je Entität sind auf Client-Seite möglich, im Backend aber noch nicht.
-- **Keine Übertragung von Einstellungen:** Änderungen per `PATCH`, über die Weboberfläche oder in der Datei gehen nach der Registrierung nicht an das Backend.
+- **Keine Übertragung von Einstellungen:** Änderungen per `PATCH` auf `/settings` oder in der Datei gehen nach der Registrierung nicht an das Backend. Die Weboberfläche überträgt ihre Änderungen (Kapitel 19.4).
 - **Gelöschte Laufzeitdaten:** Ohne `client/entities/` registriert sich der Client neu. Gebäude und Anlagen entstehen dann doppelt, Gateways werden wegen ihrer Seriennummer mit `409` abgelehnt.
 - **Linux:** Der Container schreibt mit der Benutzer-ID 1000, `client/entities/` muss für sie beschreibbar sein.
 
@@ -784,14 +787,15 @@ curl -X POST -H "X-API-Key: dev-api-key" -H "Content-Type: application/json" \
 
 ## 19. Weboberfläche des Clients
 
-Unter <http://localhost:8001> lassen sich Gebäude, Heizungsanlagen und Gateways anlegen, ansehen, ändern und löschen. Die Oberfläche nutzt React und Tailwind CSS. Sie braucht keine Datenbank: Jede Aktion ändert nur die Ordner und Dateien unter `client/entities/`.
+Unter <http://localhost:8001> lassen sich Gebäude, Heizungsanlagen und Gateways anlegen, ansehen, ändern und löschen. Die Oberfläche nutzt React und Tailwind CSS. Jede Änderung geht an das Backend und steht danach in den Dateien unter `client/entities/`. Eine eigene Datenbank hat der Client nicht.
 
 Das horizontale Menü hat zwei Punkte: `GET /api/v1/meta` zeigt die Metadaten des Backends und ist nach der Anmeldung geöffnet, „Entitäten“ enthält die Verwaltung.
 
 ### 19.1 Aufbau
 
 ```text
-Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py ──► client/entities/
+Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──┬─► Backend /api/v1
+                                                    └─► store.py ──► client/entities/
 ```
 
 | Pfad | Aufgabe |
@@ -806,13 +810,13 @@ Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py �
 
 `{art}` ist `buildings`, `heating-systems` oder `gateways`, `{name}` der Ordnername.
 
-| Endpunkt | Wirkung im Ordner |
-| :--- | :--- |
-| `GET /api/ui/{art}` | Liest alle `entity.json` |
-| `POST /api/ui/{art}` | Legt einen Ordner mit `entity.json` und `.env` an |
-| `PATCH /api/ui/{art}/{name}` | Ändert `settings` in der `entity.json` |
-| `DELETE /api/ui/{art}/{name}` | Löscht den Ordner samt Schlüsseln |
-| `GET /api/ui/backend/meta` | Keine; leitet `GET /api/v1/meta` an das Backend weiter, `502` bei Fehlern |
+| Endpunkt | Anfrage an das Backend | Wirkung im Ordner |
+| :--- | :--- | :--- |
+| `GET /api/ui/{art}` | – | Liest alle `entity.json` |
+| `POST /api/ui/{art}` | `POST /api/v1/{art}` | Legt einen Ordner mit `entity.json` und `.env` an |
+| `PATCH /api/ui/{art}/{name}` | `PATCH /api/v1/{art}/{id}` | Ändert `settings` in der `entity.json` |
+| `DELETE /api/ui/{art}/{name}` | `POST /api/v1/{art}/{id}/archive` | Löscht den Ordner samt Schlüsseln |
+| `GET /api/ui/backend/meta` | `GET /api/v1/meta` | – |
 
 - **Anmeldung:** Alle Endpunkte verlangen `UI_API_KEY` im Header `X-UI-Key`. Der Browser merkt sich den Schlüssel nur für den geöffneten Tab. Schlüssel der Entitäten gibt die API nie aus.
 - **Ordnername:** Er entsteht aus Name oder Seriennummer (`Schule Süd` → `schule-sued`) und bleibt bei Umbenennungen gleich. Ist er vergeben, wird eine Nummer angehängt.
@@ -823,17 +827,20 @@ Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py �
 | Fall | Antwort |
 | :--- | :--- |
 | Ungültige Eingabe oder unbekannte Zuordnung | `422`, das Feld wird markiert |
-| Seriennummer bereits vergeben | `409` |
+| Seriennummer lokal oder im Backend bereits vergeben | `409` |
+| Übergeordneter Eintrag noch nicht am Backend registriert | `409` |
+| Backend nicht erreichbar oder Fehlerantwort | `502`, die Dateien bleiben unverändert |
 | Löschen, obwohl noch Anlagen oder Gateways zugeordnet sind | `409` mit deren Namen |
 | Zuordnung oder Seriennummer nach der Registrierung ändern | `409`, das Feld ist gesperrt |
 
 ### 19.4 Verhältnis zum Backend
 
-Nur die Metadaten kommen vom Backend. Der Client fragt sie mit `NEW_ENTITY_BACKEND_API_KEY` ab, der Schlüssel gelangt nicht in den Browser. Die Verwaltung der Entitäten ruft das Backend nicht auf:
+Der Client sendet jede Änderung zuerst an das Backend und schreibt erst nach dessen Zusage die Dateien. Die API-Schlüssel des Backends gelangen nicht in den Browser. Neue Einträge nutzen `NEW_ENTITY_BACKEND_API_KEY`, bestehende den `BACKEND_API_KEY` aus ihrer `.env`.
 
-- **Anlegen:** Der Eintrag steht auf „Nur lokal“. Der Client registriert ihn beim nächsten Start: `docker compose restart client`. Läuft wegen eines Fehlers gerade die Wiederholung (Kapitel 17.2), geschieht das schon vorher.
-- **Ändern:** Neue Werte registrierter Entitäten erreichen das Backend nicht. Der Simulator übernimmt geänderte Sollwerte trotzdem, weil er die `entity.json` liest.
-- **Löschen:** Der Eintrag im Backend bleibt bestehen. Ein neues Gateway mit derselben Seriennummer lehnt das Backend danach mit `409` ab.
+- **Anlegen:** Der Eintrag ist sofort registriert. Ordnernamen in `building` und `heating_system` werden durch die Backend-IDs ersetzt.
+- **Ändern:** Nur geänderte Werte werden übertragen. Die Nachtabsenkung kennt das Backend nicht als Stammdatum, sie bleibt lokal. Einträge mit dem Status „Nur lokal“ werden nur in der Datei geändert und beim nächsten Start registriert.
+- **Löschen:** Das Backend archiviert den Eintrag, Messwerte und Befehle bleiben erhalten. Danach wird der Ordner gelöscht.
+- **Lesen:** Die Listen kommen aus den Dateien. Änderungen, die direkt am Backend erfolgen, erscheinen hier nicht.
 
 ### 19.5 Entwicklung
 
@@ -849,6 +856,7 @@ npm run build   # Typprüfung und Build
 `client/ui/.npmrc` legt die öffentliche npm-Registry fest, damit eine abweichende persönliche Konfiguration den Build nicht beeinflusst.
 
 ### 19.6 Bekannte Grenzen
+- **Keine gemeinsame Transaktion:** Bricht der Client zwischen der Antwort des Backends und dem Schreiben der Datei ab, weichen beide voneinander ab.
 - **Ein Schlüssel für alle:** Es gibt keine Benutzer, keine Rollen und kein Änderungsprotokoll.
-- **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-060`), die React-Komponenten nicht.
+- **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-063`), die React-Komponenten nicht.
 - **Keine Live-Aktualisierung:** Änderungen durch Befehle erscheinen erst nach „Aktualisieren“.

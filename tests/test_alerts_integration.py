@@ -204,3 +204,59 @@ async def test_alert_api_list_and_acknowledge(plant: Plant) -> None:
         assert resolved["acknowledged_at"] == first.json()["acknowledged_at"]
         assert client.post(f"{url}/acknowledge").status_code == 409
         assert client.post(f"/api/v1/alerts/{uuid.uuid4()}/acknowledge").status_code == 404
+
+
+@pytest.mark.test_id("TC-064")
+async def test_archived_gateway_is_retired(plant: Plant) -> None:
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+    await plant.check_gateways(stale)
+    settings = Settings()
+    headers = {"X-API-Key": settings.api_key.get_secret_value()}
+    with TestClient(create_app(settings), headers=headers) as client:
+        url = f"/api/v1/gateways/{plant.gateway_id}"
+        serial = client.get(url).json()["serial_number"]
+        archived = client.post(f"{url}/archive").json()
+        assert archived["is_archived"] is True
+        assert archived["status"] == "offline"
+
+        # Der Ausfallalarm löst sich auf und entsteht nicht neu.
+        await plant.check_gateways(stale)
+        await plant.check_gateways(stale)
+        assert [a.status for a in await plant.alerts("gateway_timeout")] == ["resolved"]
+
+        command = {
+            "command_type": "set_flow_temperature",
+            "parameters": {"target_flow_temp_c": 50},
+            "issued_by": "test",
+        }
+        commands_url = f"/api/v1/heating-systems/{plant.system_id}/commands"
+        assert client.post(commands_url, json=command).status_code == 409
+        explicit = command | {"gateway_id": str(plant.gateway_id)}
+        assert client.post(commands_url, json=explicit).status_code == 409
+
+        # Dasselbe Gerät lässt sich erneut anlegen, aber nur einmal.
+        body = {
+            "heating_system_id": str(plant.system_id),
+            "serial_number": serial,
+            "firmware_version": "1.0.0",
+        }
+        assert client.post("/api/v1/gateways", json=body).status_code == 201
+        assert client.post("/api/v1/gateways", json=body).status_code == 409
+        params = {"heating_system_id": str(plant.system_id), "is_archived": "false"}
+        assert client.get("/api/v1/gateways", params=params).json()["total"] == 1
+
+    async with plant.sessions() as session:
+        service = TelemetryService(
+            TelemetryRepository(session), AlertService(AlertRepository(session))
+        )
+        payload = {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "flow_temp_c": 50.0,
+            "return_temp_c": 40.0,
+            "outdoor_temp_c": 3.0,
+            "pressure_bar": 1.6,
+            "energy_kwh": 1.0,
+            "is_active": True,
+        }
+        topic = f"gateways/{plant.gateway_id}/telemetry"
+        assert not await service.ingest_mqtt_message(topic, json.dumps(payload).encode())
