@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-11` (59 Testfälle `TC-001` bis `TC-059`, 82 ausgeführte Durchläufe in 18 Testdateien)
+**Stand:** `fapi-2` bis `fapi-11` und `fapi-19` (60 Testfälle `TC-001` bis `TC-060`, 83 ausgeführte Durchläufe in 18 Testdateien)
 
 ---
 
@@ -42,14 +42,14 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-5.2** | Befehlsverfolgung, Bestätigung, Audit-Log | `TC-034`, `TC-035`, `TC-037`–`TC-040` | Unit, Integration |
 | **FR-6.1** | Gateway-Simulator mit Störungen | `TC-048`–`TC-052` | Unit, Integration |
 | **Client-Container** | Entitäten, Schlüssel, Registrierung, Weiterleitung | `TC-041`–`TC-047` | Unit |
-| **Client-Weboberfläche** | CRUD auf `client/entities`, Anmeldung, Prüfungen | `TC-053`–`TC-059` | Unit |
+| **Client-Weboberfläche** | CRUD auf `client/entities`, Anmeldung, Prüfungen, Backend-Metadaten | `TC-053`–`TC-060` | Unit |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-059`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-060`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -145,6 +145,7 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 - **`TC-057`** (`test_broken_files_and_deleted_examples`): Defekte Dateien werden angezeigt und sind löschbar, gelöschte Beispiele kehren nicht zurück.
 - **`TC-058`** (`test_ui_is_served_next_to_the_api`): Oberfläche und API teilen sich einen Port, Dateien außerhalb des Builds sind nicht abrufbar.
 - **`TC-059`** (`test_folder_names_are_safe`, 4 parametrisierte Fälle): Ordnernamen enthalten keine Umlaute und keine Pfade.
+- **`TC-060`** (`test_backend_meta_proxy`): Die Metadaten werden mit dem Backend-Schlüssel abgefragt und weitergegeben, ohne UI-Schlüssel `401`.
 
 ---
 

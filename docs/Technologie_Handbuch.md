@@ -786,6 +786,8 @@ curl -X POST -H "X-API-Key: dev-api-key" -H "Content-Type: application/json" \
 
 Unter <http://localhost:8001> lassen sich Gebäude, Heizungsanlagen und Gateways anlegen, ansehen, ändern und löschen. Die Oberfläche nutzt React und Tailwind CSS. Sie braucht keine Datenbank: Jede Aktion ändert nur die Ordner und Dateien unter `client/entities/`.
 
+Das horizontale Menü hat zwei Punkte: `GET /api/v1/meta` zeigt die Metadaten des Backends und ist nach der Anmeldung geöffnet, „Entitäten“ enthält die Verwaltung.
+
 ### 19.1 Aufbau
 
 ```text
@@ -810,6 +812,7 @@ Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py �
 | `POST /api/ui/{art}` | Legt einen Ordner mit `entity.json` und `.env` an |
 | `PATCH /api/ui/{art}/{name}` | Ändert `settings` in der `entity.json` |
 | `DELETE /api/ui/{art}/{name}` | Löscht den Ordner samt Schlüsseln |
+| `GET /api/ui/backend/meta` | Keine; leitet `GET /api/v1/meta` an das Backend weiter, `502` bei Fehlern |
 
 - **Anmeldung:** Alle Endpunkte verlangen `UI_API_KEY` im Header `X-UI-Key`. Der Browser merkt sich den Schlüssel nur für den geöffneten Tab. Schlüssel der Entitäten gibt die API nie aus.
 - **Ordnername:** Er entsteht aus Name oder Seriennummer (`Schule Süd` → `schule-sued`) und bleibt bei Umbenennungen gleich. Ist er vergeben, wird eine Nummer angehängt.
@@ -826,7 +829,7 @@ Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py �
 
 ### 19.4 Verhältnis zum Backend
 
-Die Oberfläche ruft das Backend nicht auf:
+Nur die Metadaten kommen vom Backend. Der Client fragt sie mit `NEW_ENTITY_BACKEND_API_KEY` ab, der Schlüssel gelangt nicht in den Browser. Die Verwaltung der Entitäten ruft das Backend nicht auf:
 
 - **Anlegen:** Der Eintrag steht auf „Nur lokal“. Der Client registriert ihn beim nächsten Start: `docker compose restart client`. Läuft wegen eines Fehlers gerade die Wiederholung (Kapitel 17.2), geschieht das schon vorher.
 - **Ändern:** Neue Werte registrierter Entitäten erreichen das Backend nicht. Der Simulator übernimmt geänderte Sollwerte trotzdem, weil er die `entity.json` liest.
@@ -847,5 +850,5 @@ npm run build   # Typprüfung und Build
 
 ### 19.6 Bekannte Grenzen
 - **Ein Schlüssel für alle:** Es gibt keine Benutzer, keine Rollen und kein Änderungsprotokoll.
-- **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-059`), die React-Komponenten nicht.
+- **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-060`), die React-Komponenten nicht.
 - **Keine Live-Aktualisierung:** Änderungen durch Befehle erscheinen erst nach „Aktualisieren“.

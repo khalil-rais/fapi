@@ -12,6 +12,12 @@ export interface Entity {
 
 export type Entities = Record<Kind, Entity[]>;
 
+export interface BackendMeta {
+  service: string;
+  api_version: string;
+  [key: string]: unknown;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -62,4 +68,5 @@ export const api = {
     request<Entity>(key, "PATCH", path(kind, name), changes),
   remove: (key: string, kind: Kind, name: string) =>
     request<void>(key, "DELETE", path(kind, name)),
+  getBackendMeta: (key: string) => request<BackendMeta>(key, "GET", "backend/meta"),
 };

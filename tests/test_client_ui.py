@@ -155,3 +155,32 @@ def test_ui_is_served_next_to_the_api(tmp_path: Path, store: EntityStore) -> Non
 )
 def test_folder_names_are_safe(label: str, expected: str) -> None:
     assert slugify(label) == expected
+
+
+@pytest.mark.test_id("TC-060")
+def test_backend_meta_proxy(tmp_path: Path, store: EntityStore) -> None:
+    import httpx2
+
+    seen_headers: dict[str, str] = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen_headers.update(request.headers)
+        assert request.url.path == "/api/v1/meta"
+        return httpx2.Response(200, json={"service": "ThermoPilot", "api_version": "v1"})
+
+    app = create_app(
+        ClientSettings(
+            entities_dir=tmp_path / "entities",
+            new_entity_backend_api_key=SecretStr("secret-backend-key"),
+        )
+    )
+    app.state.backend_http = httpx2.AsyncClient(
+        base_url="http://backend.test", transport=httpx2.MockTransport(handler)
+    )
+    client = TestClient(app, headers={"X-UI-Key": "dev-ui-key"})
+
+    assert client.get("/api/ui/backend/meta", headers={"X-UI-Key": ""}).status_code == 401
+    response = client.get("/api/ui/backend/meta")
+    assert response.status_code == 200
+    assert response.json() == {"service": "ThermoPilot", "api_version": "v1"}
+    assert seen_headers.get("x-api-key") == "secret-backend-key"

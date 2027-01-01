@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, NoReturn
 from uuid import UUID
 
+import httpx2
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ValidationError
@@ -129,6 +130,25 @@ def _check_relations(store: EntityStore, settings: BaseModel, own_name: str | No
 
 
 # `async def` ohne await: Dateizugriffe laufen so nacheinander in der Event-Loop.
+@router.get("/backend/meta", summary="Backend-Metadaten (GET /api/v1/meta)")
+async def get_backend_meta(request: Request) -> dict[str, Any]:
+    config: ClientSettings = request.app.state.settings
+    headers = {"X-API-Key": config.new_entity_backend_api_key.get_secret_value()}
+    existing: httpx2.AsyncClient | None = getattr(request.app.state, "backend_http", None)
+    try:
+        if existing is not None:
+            response = await existing.get("/api/v1/meta", headers=headers)
+        else:
+            async with httpx2.AsyncClient(base_url=config.backend_url, timeout=10) as http:
+                response = await http.get("/api/v1/meta", headers=headers)
+    except httpx2.HTTPError:
+        _reject(502, "Backend ist nicht erreichbar.")
+    if response.status_code >= 400:
+        _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+    data: dict[str, Any] = response.json()
+    return data
+
+
 @router.get("/{kind_name}", summary="Entitäten auflisten")
 async def list_entities(kind_name: KindName, request: Request) -> list[EntityView]:
     return [_view(entity) for entity in _store(request).entities(KINDS[kind_name])]
