@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-9` (52 Testfälle `TC-001` bis `TC-052`, 72 ausgeführte Durchläufe in 17 Testdateien)
+**Stand:** `fapi-2` bis `fapi-10` (52 Testfälle `TC-001` bis `TC-052`, 72 ausgeführte Durchläufe in 17 Testdateien)
 
 ---
 
@@ -11,7 +11,7 @@
 Die Test-Suite trennt gezielt zwischen **Unit-Tests** und **Integrationstests**:
 
 - **Unit-Tests:** Arbeiten ohne laufende Datenbank und ohne MQTT-Broker. Durch `Protocol`-Schnittstellen in `app/services/` und FastAPI-`dependency_overrides` werden Repositories und Clients durch leichtgewichtige In-Memory-Attrappen ersetzt.
-- **Integrationstests (`tests/test_*_integration.py`):** Laufen gegen die echte **TimescaleDB**-Instanz (über `docker compose up`) und prüfen SQLAlchemy-Modelle, Alembic-Schema, `ON CONFLICT DO NOTHING`, Hypertables und `time_bucket`. Ist die Datenbank lokal nicht erreichbar, werden sie automatisch übersprungen (`pytest.skip`).
+- **Integrationstests (`tests/test_*_integration.py`):** Laufen gegen die echte **TimescaleDB**-Instanz (über `docker compose up`) und prüfen SQLAlchemy-Modelle, Alembic-Schema, `ON CONFLICT DO NOTHING`, Hypertables und `time_bucket`. Ist die Datenbank lokal nicht erreichbar, werden sie automatisch übersprungen (`pytest.skip`). Mit `REQUIRE_INTEGRATION=1` schlagen sie stattdessen fehl; so läuft die CI.
 
 **Test-IDs & Ausführung:**  
 Jeder Testfall trägt den Marker `@pytest.mark.test_id("TC-xxx")`. Über `tests/conftest.py` steht die ID in der Ausgabe hinter dem Ergebnis (z. B. `PASSED [TC-001]`), und in `pyproject.toml` ist `-v` als Standard hinterlegt. Ein einfaches
@@ -141,5 +141,5 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
-- **Zusammenspiel der Container:** Registrierung, Befehle und die Demo mit leerer Datenbank sind manuell geprüft, nicht automatisiert.
-- **Noch offen (`fapi-10`):** Die Tests laufen noch nicht in einer CI-Pipeline.
+- **Zusammenspiel der Container:** `scripts/demo_check.py` prüft in der CI den kompletten Stack mit leerer Datenbank: Live-Daten, Befehlsbestätigung und einen Alarm samt Auflösung. Broker- und Datenbankausfälle sind dort nicht abgedeckt.
+- **Testabdeckung:** Sie wird nicht gemessen.

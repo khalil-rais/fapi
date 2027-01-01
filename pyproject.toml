@@ -51,4 +51,4 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 explicit_package_bases = true
 python_version = "3.13"
 strict = true
-files = ["app", "client", "tests"]
+files = ["app", "client", "scripts", "tests"]

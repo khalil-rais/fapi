@@ -1,3 +1,4 @@
+import os
 from collections.abc import Generator
 from typing import Any
 
@@ -9,6 +10,19 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         marker = item.get_closest_marker("test_id")
         if marker is not None:
             item.user_properties.append(("test_id", marker.args[0]))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item, call: pytest.CallInfo[None]
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Wertet übersprungene Tests als Fehler, wenn `REQUIRE_INTEGRATION=1` gesetzt ist (CI)."""
+    report = yield
+    if report.skipped and os.environ.get("REQUIRE_INTEGRATION") == "1":
+        reason = call.excinfo.value if call.excinfo is not None else "ohne Angabe"
+        report.outcome = "failed"
+        report.longrepr = f"Übersprungen trotz REQUIRE_INTEGRATION=1: {reason}"
+    return report
 
 
 @pytest.hookimpl(wrapper=True)
