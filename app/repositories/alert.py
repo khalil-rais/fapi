@@ -6,7 +6,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alert import Alert
-from app.models.enums import AlertRule, AlertSeverity, AlertStatus, GatewayStatus
+from app.models.command import Command
+from app.models.enums import (
+    AlertRule,
+    AlertSeverity,
+    AlertStatus,
+    CommandStatus,
+    CommandType,
+    GatewayStatus,
+)
 from app.models.gateway import Gateway
 from app.models.heating_system import HeatingSystem
 from app.models.telemetry import Telemetry
@@ -30,6 +38,16 @@ class AlertRepository:
     async def latest_measurement_at(self, system_id: uuid.UUID) -> datetime | None:
         return await self._session.scalar(
             select(func.max(Telemetry.timestamp)).where(Telemetry.heating_system_id == system_id)
+        )
+
+    async def target_flow_temp_changed_at(self, system_id: uuid.UUID) -> datetime | None:
+        """Zeitpunkt der letzten per Befehl bestätigten Sollwertänderung."""
+        return await self._session.scalar(
+            select(func.max(Command.acknowledged_at)).where(
+                Command.heating_system_id == system_id,
+                Command.command_type == CommandType.SET_FLOW_TEMPERATURE,
+                Command.status == CommandStatus.ACKNOWLEDGED,
+            )
         )
 
     async def flow_temp_low_since(

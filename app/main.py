@@ -1,8 +1,10 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
+from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -13,17 +15,21 @@ from app.api.v1 import router as v1_router
 from app.core.config import Settings
 from app.core.logging import configure_logging
 from app.db.session import create_session_factory
-from app.mqtt.client import MqttClient
+from app.mqtt.client import MessageCallback, MqttClient
 from app.repositories.alert import AlertRepository
+from app.repositories.command import CommandRepository
 from app.repositories.health import HealthRepository
 from app.repositories.telemetry import TelemetryRepository
 from app.services.alert import AlertService
-from app.services.exceptions import ConflictError, NotFoundError
+from app.services.command import CommandAckService
+from app.services.exceptions import ConflictError, NotFoundError, ServiceUnavailableError
 from app.services.gateway_monitor import GatewayMonitor
 from app.services.health import HealthService
 from app.services.telemetry import TelemetryService
 
 logger = logging.getLogger(__name__)
+
+MessageHandler = Callable[[str, bytes], Coroutine[Any, Any, None]]
 
 OPENAPI_TAGS = [
     {"name": "observability", "description": "Liveness- und Readiness-Prüfungen"},
@@ -33,6 +39,7 @@ OPENAPI_TAGS = [
     {"name": "gateways", "description": "Provisionierung und Status von IoT-Gateways"},
     {"name": "analytics", "description": "Zeitreihen-Abfragen, Effizienz- und CO₂-Berichte"},
     {"name": "alerts", "description": "Störungsmeldungen und deren Bestätigung"},
+    {"name": "commands", "description": "Fernoptimierung und Audit-Log der Befehle"},
 ]
 
 
@@ -54,20 +61,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 await service.ingest_mqtt_message(topic, payload)
 
-        def _on_telemetry_message(topic: str, payload: bytes) -> None:
-            future = asyncio.run_coroutine_threadsafe(_handle_telemetry(topic, payload), loop)
-            future.add_done_callback(
-                lambda fut: (
-                    logger.error(
-                        "Telemetry ingestion task failed",
-                        extra={"topic": topic, "error": repr(fut.exception())},
-                    )
-                    if not fut.cancelled() and fut.exception() is not None
-                    else None
+        async def _handle_command_ack(topic: str, payload: bytes) -> None:
+            async with session_factory() as session:
+                await CommandAckService(CommandRepository(session)).handle_mqtt_message(
+                    topic, payload
                 )
-            )
 
-        mqtt_client.subscribe("gateways/+/telemetry", _on_telemetry_message)
+        def _on_event_loop(handler: MessageHandler) -> MessageCallback:
+            """Führt den Handler aus dem paho-Thread heraus in der Event-Loop aus."""
+
+            def callback(topic: str, payload: bytes) -> None:
+                def log_failure(future: Future[None]) -> None:
+                    if not future.cancelled() and (error := future.exception()) is not None:
+                        logger.error(
+                            "MQTT message handling failed",
+                            extra={"topic": topic, "error": repr(error)},
+                        )
+
+                asyncio.run_coroutine_threadsafe(handler(topic, payload), loop).add_done_callback(
+                    log_failure
+                )
+
+            return callback
+
+        mqtt_client.subscribe("gateways/+/telemetry", _on_event_loop(_handle_telemetry))
+        mqtt_client.subscribe("gateways/+/commands/ack", _on_event_loop(_handle_command_ack))
 
         gateway_timeout = timedelta(minutes=settings.gateway_timeout_minutes)
 
@@ -109,6 +127,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(ConflictError)
     async def conflict_handler(_request: Request, exc: ConflictError) -> JSONResponse:
         return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+
+    @app.exception_handler(ServiceUnavailableError)
+    async def unavailable_handler(_request: Request, exc: ServiceUnavailableError) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
+        )
 
     app.include_router(health.router)
     app.include_router(v1_router.router)

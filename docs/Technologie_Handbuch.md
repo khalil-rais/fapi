@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`  
 
 ---
 
@@ -16,7 +16,7 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 15):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 16):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
@@ -24,8 +24,9 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-5`:** Telemetrieaufnahme über MQTT mit Validierung, Idempotenz und Speicherung in einer Hypertable
 > - **`fapi-6`:** Zeitgruppierte Telemetrie-Abfragen sowie Effizienz- und CO₂-Berichte über die REST-API
 > - **`fapi-7`:** Störungserkennung mit Alarm-Lebenszyklus und Gateway-Überwachung
+> - **`fapi-8`:** Fernoptimierung über MQTT-Befehle mit Statusverfolgung und Audit-Log
 >
-> Die Tabelle für Befehle existiert bereits, wird aber noch von keiner Logik genutzt. Der Befehlsversand folgt mit `fapi-8` (siehe `Umsetzungsschritte.md`). Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
+> Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
 ---
 
@@ -144,7 +145,7 @@ Die Konfiguration ist nur für die lokale Entwicklung vorgesehen: Mosquitto erla
 app/
 ├── main.py            Anwendungsfabrik, Exception-Handler, Auf- und Abbau der Verbindungen
 ├── api/               HTTP-Endpunkte
-│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, analytics, alerts, meta)
+│   └── v1/            Versionierte, geschützte API (buildings, heating_systems, gateways, analytics, alerts, commands, meta)
 ├── schemas/           Pydantic-Modelle für Request-Validierung und Response-Serialisierung
 ├── services/          Geschäftslogik, fachliche Prüfungen und Domänen-Exceptions
 ├── repositories/      Datenbankzugriffe (SQLAlchemy-Abfragen und Transaktionen)
@@ -258,7 +259,7 @@ Voraussetzungen sind Docker und [uv](https://docs.astral.sh/uv/). Das Projekt be
 | `uv run mypy` | Typprüfung (strict) |
 | `uv run alembic check` | Prüfen, ob Modelle und Datenbankschema übereinstimmen (benötigt laufende Datenbank) |
 
-Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist nicht automatisiert getestet, sondern lässt sich wie in Kapitel 13.6 manuell prüfen. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
+Die Unit-Tests ersetzen Datenbank und Broker durch Attrappen und benötigen keinen laufenden Stack. Die Integrationstests (`tests/test_*_integration.py`) laufen gegen TimescaleDB mit aktuellem Schema und werden übersprungen, wenn die Datenbank nicht erreichbar ist. Der Weg über den MQTT-Broker ist für Befehle automatisiert getestet, für Telemetrie lässt er sich wie in Kapitel 13.6 manuell prüfen. Der FastAPI-`TestClient` verwendet `httpx2`, da Starlette die Nutzung mit `httpx` als veraltet markiert.
 
 ---
 
@@ -361,10 +362,11 @@ Die Anwendung erzeugt beim Start eine Session-Factory. Endpunkte erhalten über 
 | `GET /api/v1/heating-systems/{id}/telemetry` | Ja | Rohe oder zeitgruppierte Messwerte (siehe Kapitel 14.1) |
 | `GET /api/v1/heating-systems/{id}/efficiency` | Ja | Effizienz- und CO₂-Bericht (siehe Kapitel 14.2) |
 | `GET /api/v1/alerts`, `GET /api/v1/alerts/{id}`, `POST /api/v1/alerts/{id}/acknowledge` | Ja | Alarme auflisten, abrufen und bestätigen (siehe Kapitel 15.4) |
+| `POST /api/v1/heating-systems/{id}/commands`, `GET /api/v1/commands`, `GET /api/v1/commands/{id}` | Ja | Befehle senden und Audit-Log abfragen (siehe Kapitel 16) |
 | `GET /health`, `GET /ready` | Nein | Observability (siehe Kapitel 9) |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Nein | API-Dokumentation |
 
-Die Listen-Endpunkte für Gebäude, Heizungsanlagen, Gateways und Alarme liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
+Die Listen-Endpunkte für Gebäude, Heizungsanlagen, Gateways, Alarme und Befehle liefern einheitlich das Format `PaginatedResponse` (`items`, `total`, `limit`, `offset`). Gebäude und Heizungsanlagen werden über `POST .../archive` archiviert statt gelöscht, damit zugehörige Daten und Audit-Logs erhalten bleiben.
 
 ### 12.2 API-Key
 Alle Endpunkte unter `/api/v1` erwarten den Header `X-API-Key`. Der Schutz ist zentral am Router in `app/api/v1/router.py` hinterlegt und gilt damit automatisch für jeden dort eingebundenen Endpunkt.
@@ -527,7 +529,7 @@ Besonders zu prüfen ist `heat_pump`: `energy_kwh` ist die aufgenommene Energie,
 | `flow_temp_below_target` | `warning` | Vorlauf mindestens 15 Minuten ununterbrochen mehr als 5 K unter Sollwert, bei aktivem Wärmeerzeuger | Vorlauf bei aktivem Wärmeerzeuger höchstens 5 K unter Sollwert, oder Sollwert entfernt |
 | `gateway_timeout` | `warning` | Keine Telemetrie seit `GATEWAY_TIMEOUT_MINUTES` | Gateway sendet wieder |
 
-Der Abstand zwischen 1,0 und 1,1 bar verhindert, dass ein Druck am Grenzwert ständig neue Alarme erzeugt. Die 15 Minuten verhindern Fehlalarme beim Aufheizen. Diese Werte sind Projektannahmen und stehen in `app/services/alert_rules.py`. Anlagen ohne `target_flow_temp_c` werden auf die Vorlauftemperatur nicht geprüft.
+Der Abstand zwischen 1,0 und 1,1 bar verhindert, dass ein Druck am Grenzwert ständig neue Alarme erzeugt. Die 15 Minuten verhindern Fehlalarme beim Aufheizen. Diese Werte sind Projektannahmen und stehen in `app/services/alert_rules.py`. Nach einer per Befehl bestätigten Sollwertänderung beginnen die 15 Minuten von vorn. Anlagen ohne `target_flow_temp_c` werden auf die Vorlauftemperatur nicht geprüft.
 
 ### 15.2 Lebenszyklus
 
@@ -558,7 +560,74 @@ curl -X POST -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/alerts/<i
 Filter sind `heating_system_id`, `status` und `severity`. Wiederholtes Bestätigen liefert `200` und behält den ersten Zeitpunkt. Aufgelöste Alarme ergeben `409`, unbekannte `404`.
 
 ### 15.5 Bekannte Grenzen
+- **Nachtabsenkung:** Die Vorlauf-Regel kennt das Absenkfenster nicht. Eine Absenkung um mehr als 5 K kann nachts den Alarm `flow_temp_below_target` auslösen.
+- **Sollwertänderung per `PATCH`:** Die Karenzzeit beginnt nur bei Änderungen per Befehl neu.
 - **Keine Benachrichtigung:** Alarme sind nur über die API und im Log sichtbar.
 - **Messzeit statt Empfangszeit:** `last_seen_at` enthält den Zeitstempel des Gateways. Geht dessen Uhr um mehr als den Timeout nach, gilt es trotz Telemetrie als ausgefallen.
 - **Archivierte Anlagen:** Bereits offene Druck- und Vorlaufalarme bleiben nach der Archivierung offen.
 - **Fehler bei der Auswertung:** Schlägt sie nach dem Speichern fehl, wird sie nicht wiederholt. Erst der nächste Messwert wird wieder geprüft.
+
+---
+
+## 16. Fernoptimierung und Audit-Log
+
+### 16.1 Befehl senden
+
+```bash
+curl -X POST -H "X-API-Key: dev-api-key" -H "Content-Type: application/json" \
+  "http://localhost:8000/api/v1/heating-systems/<id>/commands" \
+  -d '{"command_type":"set_flow_temperature","parameters":{"target_flow_temp_c":50},"issued_by":"betreiber"}'
+```
+
+| `command_type` | `parameters` |
+| :--- | :--- |
+| `set_flow_temperature` | `target_flow_temp_c` (20 bis 120) |
+| `set_night_setback` | `enabled`; zum Aktivieren zusätzlich `start_time`, `end_time` (`HH:MM`, Ortszeit der Anlage) und `reduction_k` (über 0 bis 30) |
+
+`issued_by` ist Pflicht und nennt die Person oder Regel, die den Befehl auslöst. `gateway_id` ist nur nötig, wenn die Anlage mehrere Gateways hat.
+
+| Antwort | Bedeutung |
+| :--- | :--- |
+| `201` | Befehl gespeichert; der Stand der Zustellung steht in `status` |
+| `404` | Anlage unbekannt, oder das Gateway gehört nicht zur Anlage |
+| `409` | Anlage archiviert, ohne Gateway oder Gateway nicht eindeutig |
+| `422` | Ungültige Parameter |
+| `503` | Broker nicht erreichbar; der Befehl ist als `failed` protokolliert und wird nicht nachgesendet |
+
+### 16.2 Nachrichten
+
+An `gateways/{gateway_id}/commands` (QoS 1):
+
+```json
+{"command_id": "<uuid>", "command_type": "set_flow_temperature", "parameters": {"target_flow_temp_c": 50.0}, "issued_at": "2026-12-30T16:30:00Z"}
+```
+
+Antwort des Gateways auf `gateways/{gateway_id}/commands/ack`, mit `status` gleich `acknowledged` oder `failed`:
+
+```json
+{"command_id": "<uuid>", "status": "failed", "error_message": "Ventil blockiert"}
+```
+
+MQTT kann Nachrichten mit QoS 1 mehrfach zustellen. Gateways müssen wiederholte Befehle deshalb an `command_id` erkennen.
+
+### 16.3 Statusverlauf
+
+```text
+pending ──(Broker bestätigt)──► sent ──(Gateway-Antwort)──► acknowledged / failed
+   └──(Broker nicht erreichbar)──► failed
+```
+
+- `sent` heißt, dass der Broker den Befehl angenommen hat, nicht, dass er beim Gateway angekommen ist.
+- Bestätigt der Broker nicht innerhalb von 5 Sekunden, bleibt der Befehl `pending`. Eine spätere Antwort des Gateways wird trotzdem übernommen.
+- Nur die erste Antwort zählt, und nur vom Gateway, an das der Befehl ging. `acknowledged_at` ist der Zeitpunkt der Antwort, auch bei `failed`.
+- Ein bestätigter `set_flow_temperature` wird als `target_flow_temp_c` der Anlage übernommen. Eine verspätete Antwort überschreibt keinen neueren Sollwert.
+
+### 16.4 Audit-Log
+Jeder Befehl wird vor dem Senden in `commands` gespeichert, mit Auslöser, Parametern, Status und Zeitpunkten. `GET /api/v1/commands` listet sie, neueste zuerst. Filter sind `heating_system_id`, `gateway_id`, `status` und `command_type`.
+
+### 16.5 Bekannte Grenzen
+- **Kein Antwort-Timeout:** Antwortet ein Gateway nie, bleibt der Befehl `sent`. Es gibt keine automatische Wiederholung.
+- **Offline-Gateways:** Der Versand ist erlaubt. Ob der Befehl später ankommt, hängt davon ab, ob das Gateway eine dauerhafte MQTT-Session nutzt.
+- **Direkte Änderungen:** Ein per `PATCH` geänderter Sollwert wird weder an das Gateway gesendet noch protokolliert.
+- **`issued_by` ist ungeprüft:** Alle Aufrufer nutzen denselben API-Key, der Wert ist eine Selbstauskunft.
+- **Keine Gateway-Authentifizierung:** Jeder Client mit Zugang zum lokalen Broker kann Befehle senden oder bestätigen.

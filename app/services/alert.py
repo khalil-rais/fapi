@@ -28,6 +28,7 @@ class AlertRepo(Protocol):
     async def commit(self) -> None: ...
     async def lock_heating_system(self, system_id: uuid.UUID) -> HeatingSystem | None: ...
     async def latest_measurement_at(self, system_id: uuid.UUID) -> datetime | None: ...
+    async def target_flow_temp_changed_at(self, system_id: uuid.UUID) -> datetime | None: ...
     async def flow_temp_low_since(
         self, system_id: uuid.UUID, *, below_c: float, since: datetime, until: datetime
     ) -> datetime | None: ...
@@ -106,10 +107,15 @@ class AlertService:
             or not is_flow_temp_low(sample.flow_temp_c, target)
         ):
             return timedelta(0)
+        window_start = sample.timestamp - 2 * FLOW_TEMP_GRACE
+        # Messwerte vor einer Sollwertänderung dürfen nicht am neuen Sollwert gemessen werden.
+        changed_at = await self._repo.target_flow_temp_changed_at(system_id)
+        if changed_at is not None:
+            window_start = max(window_start, changed_at)
         since = await self._repo.flow_temp_low_since(
             system_id,
             below_c=target - FLOW_TEMP_TOLERANCE_K,
-            since=sample.timestamp - 2 * FLOW_TEMP_GRACE,
+            since=window_start,
             until=sample.timestamp,
         )
         return sample.timestamp - since if since is not None else timedelta(0)

@@ -4,3 +4,7 @@ class NotFoundError(Exception):
 
 class ConflictError(Exception):
     """Die Aktion verstößt gegen eine Eindeutigkeits- oder Zustandsbedingung."""
+
+
+class ServiceUnavailableError(Exception):
+    """Eine benötigte Komponente ist vorübergehend nicht erreichbar."""

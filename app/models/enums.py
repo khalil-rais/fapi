@@ -30,6 +30,11 @@ class AlertStatus(StrEnum):
     RESOLVED = "resolved"
 
 
+class CommandType(StrEnum):
+    SET_FLOW_TEMPERATURE = "set_flow_temperature"
+    SET_NIGHT_SETBACK = "set_night_setback"
+
+
 class CommandStatus(StrEnum):
     PENDING = "pending"
     SENT = "sent"
