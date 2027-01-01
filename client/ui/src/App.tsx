@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, api, type Entities, type Entity, type Kind, type Settings } from "./api";
+import { DeleteDialog } from "./DeleteDialog";
+import { EntityForm } from "./EntityForm";
+import { EntityTable } from "./EntityTable";
+import { Login } from "./Login";
+import { KINDS } from "./model";
+
+// sessionStorage: Der Schlüssel verschwindet mit dem Schließen des Tabs.
+const STORAGE_KEY = "thermopilot-ui-key";
+
+type OpenDialog = { type: "form"; entity: Entity | null } | { type: "delete"; entity: Entity };
+
+export function App() {
+  const [uiKey, setUiKey] = useState(() => sessionStorage.getItem(STORAGE_KEY) ?? "");
+  const [kind, setKind] = useState<Kind>("buildings");
+  const [entities, setEntities] = useState<Entities | null>(null);
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const [error, setError] = useState("");
+
+  const logout = useCallback((message = "") => {
+    sessionStorage.removeItem(STORAGE_KEY);
+    setUiKey("");
+    setEntities(null);
+    setDialog(null);
+    setError(message);
+  }, []);
+
+  const load = useCallback(
+    async (key: string) => {
+      try {
+        setEntities(await api.loadAll(key));
+        sessionStorage.setItem(STORAGE_KEY, key);
+        setError("");
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 401) logout(reason.message);
+        else setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    },
+    [logout],
+  );
+
+  useEffect(() => {
+    if (uiKey) void load(uiKey);
+  }, [uiKey, load]);
+
+  if (!uiKey) return <Login error={error} onLogin={setUiKey} />;
+
+  async function finish(action: Promise<unknown>) {
+    await action;
+    setDialog(null);
+    await load(uiKey);
+  }
+
+  const save = (entity: Entity | null) => (settings: Settings) =>
+    finish(
+      entity
+        ? api.update(uiKey, kind, entity.name, settings)
+        : api.create(uiKey, kind, settings),
+    );
+
+  return (
+    <div className="mx-auto max-w-6xl p-4 sm:p-8">
+      <header className="mb-6 flex items-center justify-between">
+        <h1 className="text-xl font-semibold">ThermoPilot Client</h1>
+        <div className="flex gap-2">
+          <button type="button" className="btn btn-secondary" onClick={() => load(uiKey)}>
+            Aktualisieren
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => logout()}>
+            Abmelden
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <p role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
+          {error}
+        </p>
+      )}
+
+      {entities && (
+        <main>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <nav aria-label="Entitäten" className="flex gap-1">
+              {(Object.keys(KINDS) as Kind[]).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-current={item === kind ? "page" : undefined}
+                  className={`btn ${item === kind ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-200"}`}
+                  onClick={() => setKind(item)}
+                >
+                  {KINDS[item].title} ({entities[item].length})
+                </button>
+              ))}
+            </nav>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setDialog({ type: "form", entity: null })}
+            >
+              {KINDS[kind].singular} anlegen
+            </button>
+          </div>
+          <section className="rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
+            <EntityTable
+              kind={kind}
+              entities={entities}
+              onEdit={(entity) => setDialog({ type: "form", entity })}
+              onDelete={(entity) => setDialog({ type: "delete", entity })}
+            />
+          </section>
+          <p className="mt-3 text-xs text-slate-500">
+            Änderungen werden nur in <code>client/entities</code> gespeichert. Neue Einträge
+            registriert der Client beim nächsten Start am Backend.
+          </p>
+        </main>
+      )}
+
+      {entities && dialog?.type === "form" && (
+        <EntityForm
+          kind={kind}
+          entity={dialog.entity}
+          entities={entities}
+          onSave={save(dialog.entity)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.type === "delete" && (
+        <DeleteDialog
+          entity={dialog.entity}
+          singular={KINDS[kind].singular}
+          onDelete={() => finish(api.remove(uiKey, kind, dialog.entity.name))}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  );
+}

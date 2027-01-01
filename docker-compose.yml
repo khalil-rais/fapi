@@ -52,6 +52,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ENTITIES_DIR: /srv/entities
       BACKEND_URL: http://api:8000
+      UI_API_KEY: ${UI_API_KEY:-dev-ui-key}
+      NEW_ENTITY_BACKEND_API_KEY: ${API_KEY:-dev-api-key}
       MQTT_HOST: mosquitto
       MQTT_PORT: 1883
     ports:

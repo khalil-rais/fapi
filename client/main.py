@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 import httpx2
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app.core.logging import configure_logging
@@ -16,6 +17,7 @@ from client.config import ClientSettings
 from client.router import router
 from client.schemas import CommandMessage
 from client.store import GATEWAYS, EntityStore
+from client.ui_api import router as ui_router
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +93,15 @@ def create_app(settings: ClientSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.store = store
+    app.state.settings = settings
 
     @app.get("/health", tags=["observability"], summary="Liveness: Der Prozess antwortet")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
     app.include_router(router)
+    app.include_router(ui_router)
+    # Zuletzt, da der Pfad "/" alle übrigen Anfragen annimmt. Ohne Build gibt es nur die API.
+    if settings.ui_dir.is_dir():
+        app.mount("/", StaticFiles(directory=settings.ui_dir, html=True), name="ui")
     return app

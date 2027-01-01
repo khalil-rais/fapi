@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`  
 
 ---
 
@@ -16,7 +16,7 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 18):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 19):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
@@ -28,6 +28,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **Client-Container:** Gebäude, Heizungsanlagen und Gateways auf der Anlagenseite (Kapitel 17)
 > - **`fapi-9`:** Simulator mit laufender Telemetrie und Störungen, automatische Migrationen beim Start
 > - **`fapi-10`:** CI-Pipeline, `README.md` und Architekturentscheidungen (`docs/architecture.md`)
+> - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -118,7 +119,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 | **FastAPI** | `api` | Eigenes Image (`python:3.13-slim`) | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability |
 | **TimescaleDB** | `timescaledb` | `timescale/timescaledb:2.17.2-pg17` | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
 | **Eclipse Mosquitto** | `mosquitto` | `eclipse-mosquitto:2.0` | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
-| **Client** | `client` | Eigenes Image (`client/Dockerfile`) | `8001` | HTTP / REST, MQTT | Entitäten der Anlagenseite (siehe Kapitel 17) |
+| **Client** | `client` | Eigenes Image (`client/Dockerfile`) | `8001` | HTTP / REST, MQTT | Entitäten der Anlagenseite (siehe Kapitel 17) und Weboberfläche (siehe Kapitel 19) |
 | **Simulator** | `simulator` | Wie `client` | – | MQTT | Simulierte Telemetrie und Störungen (siehe Kapitel 18) |
 | **Migration** | `migrate` | Wie `api` | – | PostgreSQL | Aktualisiert das Schema und beendet sich |
 
@@ -163,6 +164,7 @@ app/
 ├── mqtt/              MQTT-Client mit Subscriptions und automatischem Reconnect
 └── core/              Konfiguration, Logging und Authentifizierung
 client/                Client-Container der Anlagenseite (siehe Kapitel 17)
+└── ui/                Weboberfläche mit React und Tailwind (siehe Kapitel 19)
 scripts/               Prüfung des laufenden Stacks (`demo_check.py`)
 .github/workflows/     CI-Pipeline
 alembic/versions/      Datenbankmigrationen
@@ -224,6 +226,7 @@ Die Konfiguration erfolgt über Umgebungsvariablen oder eine lokale `.env`-Datei
 | `SIMULATOR_FAULT_INTERVAL_SECONDS` | `300` | Mittlerer Abstand der Störungen je Anlage, `0` schaltet sie ab |
 | `SIMULATOR_TIMEZONE` | `Europe/Berlin` | Ortszeit für Tagesgang und Nachtabsenkung |
 | `API_KEY` | `dev-api-key` | Schlüssel für `/api/v1`; außerhalb der lokalen Entwicklung zwingend ändern |
+| `UI_API_KEY` | `dev-ui-key` | Schlüssel für die Weboberfläche des Clients; leer sperrt sie |
 
 Unter Docker Compose sind Hosts und interne Ports fest vorgegeben (`timescaledb:5432`, `mosquitto:1883`). `POSTGRES_PORT` und `MQTT_PORT` ändern dort nur den auf dem Host veröffentlichten Port.
 
@@ -283,7 +286,7 @@ Der GitHub-Actions-Workflow `.github/workflows/ci.yml` läuft bei jedem Pull Req
 | :--- | :--- |
 | Linting und Typprüfung | `uv.lock` aktuell, `ruff check`, `ruff format --check`, `mypy` |
 | Unit- und Integrationstests | Migrationen auf leerer Datenbank, `alembic check`, `pytest` gegen TimescaleDB und Mosquitto |
-| Demo mit Docker Compose | Startet den gesamten Stack und führt `scripts/demo_check.py` aus |
+| Demo mit Docker Compose | Baut alle Images samt Weboberfläche, startet den gesamten Stack und führt `scripts/demo_check.py` aus |
 
 - `REQUIRE_INTEGRATION=1` verhindert, dass Integrationstests bei fehlenden Diensten still übersprungen werden.
 - Die Actions sind auf Commit-SHAs festgelegt. Aktualisierungen erfolgen bewusst von Hand.
@@ -679,7 +682,7 @@ client/
     └── gateways/gateway-gaskessel/ …
 ```
 
-Ist `client/entities/` beim Start leer, wird die Vorlage kopiert. Weitere Entitäten entstehen durch neue Ordner und einen Neustart des Clients.
+Enthält `client/entities/` beim Start keinen der drei Unterordner, wird die Vorlage kopiert. Einzeln gelöschte Beispiele kehren daher nicht zurück. Weitere Entitäten entstehen über die Weboberfläche (Kapitel 19) oder durch neue Ordner. Registriert werden sie beim nächsten Start des Clients.
 
 **`entity.json`** enthält zwei Bereiche:
 - `settings`: Einstellungen. Zuordnungen verweisen auf Ordnernamen (`building`, `heating_system`).
@@ -707,6 +710,7 @@ MQTT  gateways/{id}/commands      ──► main.py   ──┴─► Gateway �
 | `GET /api/v1/{buildings,heating-systems,gateways}/{id}` | Einstellungen und Status |
 | `PATCH /api/v1/{buildings,heating-systems,gateways}/{id}/settings` | Einstellungen ändern |
 | `POST /api/v1/gateways/{id}/commands` | Befehl ausführen (Format siehe Kapitel 16.2), die Antwort ist die Bestätigung |
+| `/api/ui/...` | Verwaltung für die Weboberfläche (siehe Kapitel 19.2) |
 | `GET /health` | Liveness, ohne Schlüssel |
 
 `{id}` ist der Ordnername oder die `backend_id`.
@@ -721,7 +725,7 @@ Das Backend sendet Befehle über MQTT (FR-5.1). Der Client führt sie aus, speic
 - **Keine eigene Telemetrie:** Messwerte sendet nur der Simulator (siehe Kapitel 18). Ohne ihn werden die Gateways `offline`.
 - **HTTP nur vorbereitet:** Das Backend ruft die HTTP-Endpunkte des Clients derzeit nicht selbst auf.
 - **Ein Backend-Schlüssel:** Das Backend kennt nur einen gemeinsamen `API_KEY`. Eigene Schlüssel je Entität sind auf Client-Seite möglich, im Backend aber noch nicht.
-- **Keine Übertragung von Einstellungen:** Änderungen per `PATCH` oder in der Datei gehen nach der Registrierung nicht an das Backend.
+- **Keine Übertragung von Einstellungen:** Änderungen per `PATCH`, über die Weboberfläche oder in der Datei gehen nach der Registrierung nicht an das Backend.
 - **Gelöschte Laufzeitdaten:** Ohne `client/entities/` registriert sich der Client neu. Gebäude und Anlagen entstehen dann doppelt, Gateways werden wegen ihrer Seriennummer mit `409` abgelehnt.
 - **Linux:** Der Container schreibt mit der Benutzer-ID 1000, `client/entities/` muss für sie beschreibbar sein.
 
@@ -775,3 +779,73 @@ curl -X POST -H "X-API-Key: dev-api-key" -H "Content-Type: application/json" \
 - **Datenmenge:** Je Gateway entstehen rund 17.000 Messwerte pro Tag, eine Aufbewahrungsfrist gibt es nicht.
 - **Nur Druckabfälle:** Andere Störungen werden nicht simuliert. Ein Gateway-Ausfall lässt sich mit `docker compose stop simulator` auslösen.
 - **Neustart:** Der Simulator beginnt dann wieder nahe am Sollwert und ohne laufende Störung.
+
+---
+
+## 19. Weboberfläche des Clients
+
+Unter <http://localhost:8001> lassen sich Gebäude, Heizungsanlagen und Gateways anlegen, ansehen, ändern und löschen. Die Oberfläche nutzt React und Tailwind CSS. Sie braucht keine Datenbank: Jede Aktion ändert nur die Ordner und Dateien unter `client/entities/`.
+
+### 19.1 Aufbau
+
+```text
+Browser (React) ──/api/ui, X-UI-Key──► ui_api.py ──► store.py ──► client/entities/
+```
+
+| Pfad | Aufgabe |
+| :--- | :--- |
+| `client/ui/src/` | Oberfläche; die Formularfelder je Art stehen in `model.ts` |
+| `client/ui_api.py` | Endpunkte, Prüfungen und deutsche Fehlermeldungen |
+| `client/store.py` | Ordner anlegen, `entity.json` schreiben, Ordner löschen |
+
+`client/Dockerfile` baut die Oberfläche in einer Node-Stufe. Das fertige Image enthält nur die statischen Dateien, FastAPI liefert sie auf demselben Port aus.
+
+### 19.2 Endpunkte
+
+`{art}` ist `buildings`, `heating-systems` oder `gateways`, `{name}` der Ordnername.
+
+| Endpunkt | Wirkung im Ordner |
+| :--- | :--- |
+| `GET /api/ui/{art}` | Liest alle `entity.json` |
+| `POST /api/ui/{art}` | Legt einen Ordner mit `entity.json` und `.env` an |
+| `PATCH /api/ui/{art}/{name}` | Ändert `settings` in der `entity.json` |
+| `DELETE /api/ui/{art}/{name}` | Löscht den Ordner samt Schlüsseln |
+
+- **Anmeldung:** Alle Endpunkte verlangen `UI_API_KEY` im Header `X-UI-Key`. Der Browser merkt sich den Schlüssel nur für den geöffneten Tab. Schlüssel der Entitäten gibt die API nie aus.
+- **Ordnername:** Er entsteht aus Name oder Seriennummer (`Schule Süd` → `schule-sued`) und bleibt bei Umbenennungen gleich. Ist er vergeben, wird eine Nummer angehängt.
+- **Schlüssel neuer Entitäten:** `CLIENT_API_KEY` wird zufällig erzeugt, `BACKEND_API_KEY` stammt aus `NEW_ENTITY_BACKEND_API_KEY`. Docker Compose setzt dafür den Wert von `API_KEY` ein.
+
+### 19.3 Regeln
+
+| Fall | Antwort |
+| :--- | :--- |
+| Ungültige Eingabe oder unbekannte Zuordnung | `422`, das Feld wird markiert |
+| Seriennummer bereits vergeben | `409` |
+| Löschen, obwohl noch Anlagen oder Gateways zugeordnet sind | `409` mit deren Namen |
+| Zuordnung oder Seriennummer nach der Registrierung ändern | `409`, das Feld ist gesperrt |
+
+### 19.4 Verhältnis zum Backend
+
+Die Oberfläche ruft das Backend nicht auf:
+
+- **Anlegen:** Der Eintrag steht auf „Nur lokal“. Der Client registriert ihn beim nächsten Start: `docker compose restart client`. Läuft wegen eines Fehlers gerade die Wiederholung (Kapitel 17.2), geschieht das schon vorher.
+- **Ändern:** Neue Werte registrierter Entitäten erreichen das Backend nicht. Der Simulator übernimmt geänderte Sollwerte trotzdem, weil er die `entity.json` liest.
+- **Löschen:** Der Eintrag im Backend bleibt bestehen. Ein neues Gateway mit derselben Seriennummer lehnt das Backend danach mit `409` ab.
+
+### 19.5 Entwicklung
+
+Benötigt wird Node.js 24. Der Entwicklungsserver leitet `/api` an den laufenden Client auf Port 8001 weiter:
+
+```bash
+cd client/ui
+npm ci
+npm run dev
+npm run build   # Typprüfung und Build
+```
+
+`client/ui/.npmrc` legt die öffentliche npm-Registry fest, damit eine abweichende persönliche Konfiguration den Build nicht beeinflusst.
+
+### 19.6 Bekannte Grenzen
+- **Ein Schlüssel für alle:** Es gibt keine Benutzer, keine Rollen und kein Änderungsprotokoll.
+- **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-059`), die React-Komponenten nicht.
+- **Keine Live-Aktualisierung:** Änderungen durch Befehle erscheinen erst nach „Aktualisieren“.

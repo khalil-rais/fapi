@@ -9,3 +9,5 @@
 # Laufzeitdaten und Schlüssel gehören nicht ins Image
 client/entities
 **/.env
+client/ui/node_modules
+client/ui/dist
