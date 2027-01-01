@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Test- und Nachverfolgbarkeitsdokumentation  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Stand:** `fapi-2` bis `fapi-11` und `fapi-19` (64 Testfälle `TC-001` bis `TC-064`, 87 ausgeführte Durchläufe in 18 Testdateien)
+**Stand:** `fapi-2` bis `fapi-11`, `fapi-19` und `fapi-20` (65 Testfälle `TC-001` bis `TC-065`, 88 ausgeführte Durchläufe in 19 Testdateien)
 
 ---
 
@@ -43,13 +43,14 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 | **FR-6.1** | Gateway-Simulator mit Störungen | `TC-048`–`TC-052` | Unit, Integration |
 | **Client-Container** | Entitäten, Schlüssel, Registrierung, Weiterleitung | `TC-041`–`TC-047` | Unit |
 | **Client-Weboberfläche** | CRUD auf `client/entities` und am Backend, Anmeldung, Prüfungen, Backend-Metadaten | `TC-053`–`TC-063` | Unit |
+| **Backend-Weboberfläche** | Auslieferung neben der API | `TC-065` | Unit |
 | **NFR Datenbank** | SQLAlchemy-Modelle, relationale & Zeitreihen-Indizes | `TC-011`, `TC-012` | Unit |
 | **NFR API & Sicherheit** | OpenAPI-Doku (`/docs`, `/openapi.json`), API-Key-Schutz | `TC-006`–`TC-010` | Unit |
 | **NFR Observability** | `/health`, `/ready` (DB/MQTT-Checks) & JSON-Logging | `TC-001`–`TC-005` | Unit |
 
 ---
 
-## 3. Übersicht aller Testfälle (`TC-001` bis `TC-064`)
+## 3. Übersicht aller Testfälle (`TC-001` bis `TC-065`)
 
 ### 3.1 `tests/test_health.py` (NFR Observability)
 - **`TC-001`** (`test_health_is_independent_of_dependencies`): `/health` liefert `200 OK`, selbst wenn DB und MQTT ausgefallen sind.
@@ -151,11 +152,14 @@ liefert daher immer eine ausführliche Ausgabe mit allen `[TC-xxx]`-IDs.
 - **`TC-062`** (`test_heating_system_crud_syncs_with_backend`): Dasselbe für Heizungsanlagen mit `building_id`, die Nachtabsenkung bleibt lokal.
 - **`TC-063`** (`test_gateway_crud_syncs_with_backend`): Dasselbe für Gateways mit `heating_system_id`. Lehnt das Backend ab, entsteht kein Ordner.
 
+### 3.19 `tests/test_backend_ui.py` (Backend-Weboberfläche)
+- **`TC-065`** (`test_ui_is_served_without_changing_the_api`): Mit gebauter Oberfläche leitet `/` nach `/ui/` weiter, die API bleibt unverändert.
+
 ---
 
 ## 4. Aktuelle Abdeckungslücken und Ausblick
 
 - **Intervalle `raw`, `5m` und `1d`:** Automatisiert gegen die Datenbank getestet ist aktuell `1h`.
 - **Zusammenspiel der Container:** `scripts/demo_check.py` prüft in der CI den kompletten Stack mit leerer Datenbank: Live-Daten, Befehlsbestätigung und einen Alarm samt Auflösung. Broker- und Datenbankausfälle sind dort nicht abgedeckt.
-- **React-Komponenten:** Es gibt keine automatisierten Oberflächentests. Die CI baut die Oberfläche nur, einschließlich Typprüfung.
+- **React-Komponenten:** Es gibt keine automatisierten Oberflächentests. Die CI baut beide Oberflächen nur, einschließlich Typprüfung.
 - **Testabdeckung:** Sie wird nicht gemessen.

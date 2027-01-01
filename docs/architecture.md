@@ -47,7 +47,7 @@ Dieses Dokument hält fest, **warum** ThermoPilot so aufgebaut ist. Wie die Teil
 - **Grund:** `docker compose up` genügt auch bei leerer Datenbank, und mehrere API-Instanzen würden nicht gleichzeitig migrieren.
 - **Preis:** Schlägt eine Migration fehl, startet die API nicht.
 
-## 10. Weboberfläche: erst das Backend, dann die Dateien
+## 10. Weboberfläche des Clients: erst das Backend, dann die Dateien
 - **Entscheidung:** Die React-Oberfläche spricht nur mit dem Client. Dieser sendet Änderungen an das Backend und schreibt danach `client/entities/`.
 - **Grund:** Lehnt das Backend ab, bleibt lokal alles unverändert. Backend-Schlüssel bleiben auf dem Server, und CORS ist nicht nötig.
 - **Preis:** Ohne Backend sind registrierte Einträge nicht änderbar. Eine gemeinsame Transaktion gibt es nicht.
@@ -56,3 +56,8 @@ Dieses Dokument hält fest, **warum** ThermoPilot so aufgebaut ist. Wie die Teil
 - **Entscheidung:** `is_archived` wie bei Gebäuden und Anlagen. Die Seriennummer ist nur unter aktiven Gateways eindeutig.
 - **Grund:** Ein Löschen entfernte per `ON DELETE CASCADE` auch Befehle und Messwerte, das Audit-Log wäre lückenhaft.
 - **Preis:** Ein erneut angelegtes Gerät erhält eine neue ID, seine Historie verteilt sich auf zwei Einträge.
+
+## 12. Backend-Weboberfläche nutzt die vorhandene API
+- **Entscheidung:** Die Oberfläche unter `/ui/` liest über `/api/v1` und meldet sich mit dem `API_KEY` an. Eigene Endpunkte hat sie nicht.
+- **Grund:** Es gibt nur einen Weg zu den Daten, und CORS ist nicht nötig, weil das Backend die Dateien selbst ausliefert.
+- **Preis:** Der Schlüssel liegt im Browser und erlaubt auch Änderungen und Befehle. Ein reiner Lesezugriff bräuchte eigene Rechte.

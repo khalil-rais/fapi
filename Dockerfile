@@ -1,3 +1,11 @@
+FROM node:24-slim AS ui
+
+WORKDIR /ui
+COPY app/ui/package.json app/ui/package-lock.json app/ui/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY app/ui ./
+RUN npm run build
+
 FROM python:3.13-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
@@ -14,6 +22,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache
 
 COPY app ./app
+COPY --from=ui /ui/dist ./app/ui/dist
 # Für den Service `migrate` in docker-compose.yml
 COPY alembic.ini ./
 COPY alembic ./alembic

@@ -18,3 +18,4 @@ __pycache__/
 # UI
 node_modules/
 client/ui/dist/
+app/ui/dist/

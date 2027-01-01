@@ -1,0 +1,111 @@
+export type Interval = "raw" | "5m" | "1h" | "1d";
+
+export interface Building {
+  id: string;
+  name: string;
+}
+
+export interface HeatingSystem {
+  id: string;
+  building_id: string;
+  name: string;
+  target_flow_temp_c: number | null;
+}
+
+export interface Gateway {
+  id: string;
+  serial_number: string;
+  status: "online" | "offline";
+  last_seen_at: string | null;
+}
+
+export interface Point {
+  bucket: string;
+  avg_flow_temp_c: number;
+  avg_return_temp_c: number;
+  avg_outdoor_temp_c: number;
+  avg_pressure_bar: number;
+  total_energy_kwh: number;
+  active_ratio: number;
+}
+
+export interface Efficiency {
+  sample_count: number;
+  avg_delta_t_c: number | null;
+  runtime_hours: number;
+  total_energy_kwh: number;
+  estimated_co2_kg: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Params = Record<string, string | number | boolean>;
+
+async function get<T>(key: string, path: string, params: Params = {}, signal?: AbortSignal) {
+  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/${path}?${query}`, { headers: { "X-API-Key": key }, signal });
+  } catch (reason) {
+    if (signal?.aborted) throw reason;
+    throw new ApiError(0, "Das Backend ist nicht erreichbar.");
+  }
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null))?.detail;
+    throw new ApiError(
+      response.status,
+      typeof detail === "string" ? detail : `Unerwarteter Fehler (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as T;
+}
+
+/** Liest alle Seiten einer Liste; die API liefert höchstens 100 Einträge je Anfrage. */
+async function getAll<T>(key: string, path: string, params: Params, signal?: AbortSignal) {
+  const items: T[] = [];
+  for (;;) {
+    const page = await get<{ items: T[]; total: number }>(
+      key,
+      path,
+      { ...params, limit: 100, offset: items.length },
+      signal,
+    );
+    items.push(...page.items);
+    if (page.items.length === 0 || items.length >= page.total) return items;
+  }
+}
+
+const ACTIVE = { is_archived: false };
+
+export const api = {
+  buildings: (key: string) => getAll<Building>(key, "buildings", {}),
+  systems: (key: string) => getAll<HeatingSystem>(key, "heating-systems", ACTIVE),
+  gateways: (key: string, systemId: string, signal: AbortSignal) =>
+    getAll<Gateway>(key, "gateways", { ...ACTIVE, heating_system_id: systemId }, signal),
+  async series(
+    key: string,
+    systemId: string,
+    from: Date,
+    to: Date,
+    interval: Interval,
+    signal: AbortSignal,
+  ) {
+    const params = { from: from.toISOString(), to: to.toISOString(), interval };
+    const path = `heating-systems/${systemId}/telemetry`;
+    return (await get<{ points: Point[] }>(key, path, params, signal)).points;
+  },
+  efficiency: (key: string, systemId: string, from: Date, to: Date, signal: AbortSignal) =>
+    get<Efficiency>(
+      key,
+      `heating-systems/${systemId}/efficiency`,
+      { from: from.toISOString(), to: to.toISOString() },
+      signal,
+    ),
+};

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
@@ -23,6 +25,7 @@ class Settings(BaseSettings):
     gateway_timeout_minutes: float = Field(default=5.0, gt=0)
     gateway_check_interval_seconds: float = Field(default=30.0, gt=0)
     api_key: SecretStr = SecretStr("dev-api-key")
+    ui_dir: Path = Path(__file__).parents[1] / "ui" / "dist"
 
     @property
     def database_url(self) -> URL:

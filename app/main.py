@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api import health
@@ -136,6 +137,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(v1_router.router)
+    # Ohne Build gibt es nur die API. Eigener Pfad, damit die Oberfläche keine API-Routen verdeckt.
+    if settings.ui_dir.is_dir():
+
+        @app.get("/", include_in_schema=False)
+        async def open_ui() -> RedirectResponse:
+            return RedirectResponse("/ui/")
+
+        app.mount("/ui", StaticFiles(directory=settings.ui_dir, html=True), name="ui")
     return app
 
 
