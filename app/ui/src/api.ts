@@ -137,8 +137,13 @@ export const api = {
       { from: from.toISOString(), to: to.toISOString() },
       signal,
     ),
-  alerts: (key: string, systemId: string, signal: AbortSignal) =>
-    get<AlertList>(key, "alerts", { heating_system_id: systemId, limit: 50, offset: 0 }, signal),
+  alerts: (key: string, systemId: string | undefined, signal: AbortSignal) =>
+    get<AlertList>(
+      key,
+      "alerts",
+      systemId ? { heating_system_id: systemId, limit: 100, offset: 0 } : { limit: 100, offset: 0 },
+      signal,
+    ),
   acknowledgeAlert: (key: string, alertId: string) =>
     request<Alert>("POST", key, `alerts/${alertId}/acknowledge`),
 };

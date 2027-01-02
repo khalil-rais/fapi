@@ -1,4 +1,4 @@
-import { api, type AlertList, type Efficiency, type Gateway, type Interval, type Point } from "./api";
+import { api, type Efficiency, type Gateway, type Interval, type Point } from "./api";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -35,7 +35,6 @@ export interface Metrics {
   energy: Point[];
   efficiency: Efficiency;
   gateways: Gateway[];
-  alerts: AlertList;
 }
 
 export async function loadMetrics(
@@ -51,13 +50,12 @@ export async function loadMetrics(
   const from = new Date(Math.floor((to.getTime() - range.duration) / step) * step);
   const recent = new Date(to.getTime() - LATEST_MAX_AGE);
 
-  const [series, energy, latest, efficiency, gateways, alerts] = await Promise.all([
+  const [series, energy, latest, efficiency, gateways] = await Promise.all([
     api.series(key, systemId, from, to, range.interval, signal),
     api.series(key, systemId, from, to, range.energyInterval, signal),
     api.series(key, systemId, recent, to, "raw", signal),
     api.efficiency(key, systemId, from, to, signal),
     api.gateways(key, systemId, signal),
-    api.alerts(key, systemId, signal),
   ]);
   return {
     from: from.getTime(),
@@ -67,7 +65,6 @@ export async function loadMetrics(
     energy,
     efficiency,
     gateways,
-    alerts,
   };
 }
 

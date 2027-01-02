@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertsTable } from "./AlertsTable";
-import { ApiError, type Alert, type Gateway, type HeatingSystem } from "./api";
+import { ApiError, type Gateway, type HeatingSystem } from "./api";
 import { Charts, MIN_PRESSURE_BAR } from "./Charts";
 import { formatNumber, formatTime, loadMetrics, type Metrics, RANGES, type RangeKey } from "./metrics";
 
@@ -80,21 +79,7 @@ export function Dashboard({ apiKey, system, range, onUnauthorized }: Props) {
     return alert || <p className="text-body-secondary">Messwerte werden geladen …</p>;
   }
 
-  const { latest, efficiency, gateways, alerts } = metrics;
-
-  function handleAlertUpdated(updated: Alert) {
-    setMetrics((current) =>
-      current
-        ? {
-            ...current,
-            alerts: {
-              ...current.alerts,
-              items: current.alerts.items.map((item) => (item.id === updated.id ? updated : item)),
-            },
-          }
-        : current,
-    );
-  }
+  const { latest, efficiency, gateways } = metrics;
   return (
     <>
       {alert}
@@ -141,13 +126,6 @@ export function Dashboard({ apiKey, system, range, onUnauthorized }: Props) {
       ) : (
         <div className="alert alert-info">Für diesen Zeitraum liegen keine Messwerte vor.</div>
       )}
-
-      <AlertsTable
-        apiKey={apiKey}
-        alerts={alerts}
-        onUpdated={handleAlertUpdated}
-        onUnauthorized={onUnauthorized}
-      />
     </>
   );
 }

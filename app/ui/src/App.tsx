@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, type HeatingSystem } from "./api";
+import { AlertsTable, type SystemOption } from "./AlertsTable";
+import { ApiError, api } from "./api";
 import { Dashboard } from "./Dashboard";
 import { Login } from "./Login";
 import { RANGES, type RangeKey } from "./metrics";
@@ -8,15 +9,14 @@ import { RANGES, type RangeKey } from "./metrics";
 const STORAGE_KEY = "thermopilot-api-key";
 const SYSTEMS_REFRESH = 60_000;
 
-interface SystemOption extends HeatingSystem {
-  label: string;
-}
+type TabKey = "metrics" | "alerts";
 
 export function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem(STORAGE_KEY) ?? "");
   const [systems, setSystems] = useState<SystemOption[] | null>(null);
   const [selected, setSelected] = useState("");
   const [range, setRange] = useState<RangeKey>("1h");
+  const [tab, setTab] = useState<TabKey>("metrics");
   const [error, setError] = useState("");
 
   const logout = useCallback((message = "") => {
@@ -75,7 +75,31 @@ export function App() {
     <>
       <nav className="navbar bg-dark mb-4" data-bs-theme="dark">
         <div className="container-xl">
-          <span className="navbar-brand mb-0 h1">ThermoPilot Backend</span>
+          <div className="d-flex align-items-center gap-4">
+            <span className="navbar-brand mb-0 h1">ThermoPilot Backend</span>
+            <ul className="navbar-nav flex-row gap-2">
+              <li className="nav-item">
+                <button
+                  type="button"
+                  className={`nav-link btn btn-link px-2 py-1 ${tab === "metrics" ? "active fw-semibold text-white" : ""}`}
+                  aria-current={tab === "metrics" ? "page" : undefined}
+                  onClick={() => setTab("metrics")}
+                >
+                  Messwerte
+                </button>
+              </li>
+              <li className="nav-item">
+                <button
+                  type="button"
+                  className={`nav-link btn btn-link px-2 py-1 ${tab === "alerts" ? "active fw-semibold text-white" : ""}`}
+                  aria-current={tab === "alerts" ? "page" : undefined}
+                  onClick={() => setTab("alerts")}
+                >
+                  Alarme
+                </button>
+              </li>
+            </ul>
+          </div>
           <button type="button" className="btn btn-outline-light btn-sm" onClick={() => logout()}>
             Abmelden
           </button>
@@ -87,10 +111,13 @@ export function App() {
             {error}
           </div>
         )}
-        {systems?.length === 0 && (
+        {tab === "alerts" && systems && (
+          <AlertsTable apiKey={apiKey} systems={systems} onUnauthorized={logout} />
+        )}
+        {tab === "metrics" && systems?.length === 0 && (
           <div className="alert alert-info">Es sind noch keine Heizungsanlagen registriert.</div>
         )}
-        {system && (
+        {tab === "metrics" && system && (
           <>
             <div className="row g-3 mb-3 align-items-end">
               <div className="col-md-6 col-lg-4">
