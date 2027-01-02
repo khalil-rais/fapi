@@ -3,6 +3,8 @@ import { AlertsTable, type SystemOption } from "./AlertsTable";
 import { ApiError, api } from "./api";
 import { BuildingsView } from "./BuildingsView";
 import { Dashboard } from "./Dashboard";
+import { GatewaysView } from "./GatewaysView";
+import { HeatingSystemsView } from "./HeatingSystemsView";
 import { Login } from "./Login";
 import { RANGES, type RangeKey } from "./metrics";
 import { ObservabilityView } from "./ObservabilityView";
@@ -14,6 +16,8 @@ const SYSTEMS_REFRESH = 60_000;
 const TABS = {
   metrics: "Messwerte",
   buildings: "Gebäude",
+  systems: "Heizungssysteme",
+  gateways: "Gateways",
   alerts: "Alarme",
   observability: "Observability",
 };
@@ -113,6 +117,8 @@ export function App() {
         )}
         {tab === "observability" && <ObservabilityView />}
         {tab === "buildings" && <BuildingsView apiKey={apiKey} onUnauthorized={logout} />}
+        {tab === "systems" && <HeatingSystemsView apiKey={apiKey} onUnauthorized={logout} />}
+        {tab === "gateways" && <GatewaysView apiKey={apiKey} onUnauthorized={logout} />}
         {tab === "alerts" && systems && (
           <AlertsTable apiKey={apiKey} systems={systems} onUnauthorized={logout} />
         )}

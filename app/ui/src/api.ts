@@ -18,13 +18,21 @@ export interface HeatingSystem {
   nominal_power_kw: number;
   location: string | null;
   target_flow_temp_c: number | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Gateway {
   id: string;
+  heating_system_id: string;
   serial_number: string;
   status: "online" | "offline";
+  firmware_version: string;
   last_seen_at: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Point {
@@ -146,9 +154,16 @@ export const api = {
     get<Building>(key, `buildings/${buildingId}`, {}, signal),
   buildingSystems: (key: string, buildingId: string, signal: AbortSignal) =>
     getAll<HeatingSystem>(key, "heating-systems", { ...ACTIVE, building_id: buildingId }, signal),
-  systems: (key: string) => getAll<HeatingSystem>(key, "heating-systems", ACTIVE),
+  systems: (key: string, signal?: AbortSignal) =>
+    getAll<HeatingSystem>(key, "heating-systems", ACTIVE, signal),
+  system: (key: string, systemId: string, signal: AbortSignal) =>
+    get<HeatingSystem>(key, `heating-systems/${systemId}`, {}, signal),
   gateways: (key: string, systemId: string, signal: AbortSignal) =>
     getAll<Gateway>(key, "gateways", { ...ACTIVE, heating_system_id: systemId }, signal),
+  activeGateways: (key: string, signal: AbortSignal) =>
+    getAll<Gateway>(key, "gateways", ACTIVE, signal),
+  gateway: (key: string, gatewayId: string, signal: AbortSignal) =>
+    get<Gateway>(key, `gateways/${gatewayId}`, {}, signal),
   async series(
     key: string,
     systemId: string,
@@ -175,6 +190,8 @@ export const api = {
       systemId ? { heating_system_id: systemId, limit: 100, offset: 0 } : { limit: 100, offset: 0 },
       signal,
     ),
+  alert: (key: string, alertId: string, signal: AbortSignal) =>
+    get<Alert>(key, `alerts/${alertId}`, {}, signal),
   acknowledgeAlert: (key: string, alertId: string) =>
     request<Alert>("POST", key, `alerts/${alertId}/acknowledge`),
   async health(signal?: AbortSignal): Promise<ProbeResponse<HealthPayload>> {

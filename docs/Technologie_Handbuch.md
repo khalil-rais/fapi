@@ -31,7 +31,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
 > - **`fapi-19`:** Horizontales Menü mit Backend-Metadaten, Änderungen der Weboberfläche gehen direkt an das Backend, Archivierung von Gateways
 > - **`fapi-20`:** Weboberfläche des Backends mit Messwerten, Diagrammen und Alarmen (Kapitel 20)
-> - **`fapi-21`:** Menüpunkte „Observability“ und „Gebäude“ in der Weboberfläche des Backends (Kapitel 20)
+> - **`fapi-21`:** Menüpunkte „Observability“, „Gebäude“, „Heizungssysteme“ und „Gateways“ in der Weboberfläche des Backends (Kapitel 20)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -868,7 +868,7 @@ npm run build   # Typprüfung und Build
 
 ## 20. Weboberfläche des Backends
 
-Unter <http://localhost:8000> zeigt das Backend die Messwerte, die es über MQTT empfangen und gespeichert hat. Die Oberfläche nutzt React, Bootstrap und Recharts. Das Menü enthält „Messwerte“, „Gebäude“, „Alarme“ und „Observability“. Die einzige Änderung, die sie vornimmt, ist das Bestätigen von Alarmen. Die Anmeldung erfolgt mit dem `API_KEY`, den der Browser nur für den geöffneten Tab speichert.
+Unter <http://localhost:8000> zeigt das Backend die Messwerte, die es über MQTT empfangen und gespeichert hat. Die Oberfläche nutzt React, Bootstrap und Recharts. Das Menü enthält „Messwerte“, „Gebäude“, „Heizungssysteme“, „Gateways“, „Alarme“ und „Observability“. Die einzige Änderung, die sie vornimmt, ist das Bestätigen von Alarmen. Die Anmeldung erfolgt mit dem `API_KEY`, den der Browser nur für den geöffneten Tab speichert.
 
 ### 20.1 Aufbau
 
@@ -891,6 +891,10 @@ Browser (React) ─────┘  /api/v1, X-API-Key
 | Alarme | Tabelle mit Status, Schweregrad, Regel, Meldung, Zeitstempeln und Bestätigung | `GET /alerts`, `POST /alerts/{id}/acknowledge` |
 | Gebäude | Liste der aktiven Gebäude | `GET /buildings` |
 | Gebäude, Klick auf eine Zeile | Gebäudedaten und aktive Heizungsanlagen | `GET /buildings/{id}`, `GET /heating-systems?building_id={id}` |
+| Heizungssysteme | Liste der aktiven Anlagen | `GET /heating-systems` |
+| Heizungssysteme, Klick auf eine Zeile | Eigenschaften der Anlage | `GET /heating-systems/{id}` |
+| Gateways | Liste der aktiven Gateways, alle 10 Sekunden neu | `GET /gateways` |
+| Gateways, Klick auf eine Zeile | Eigenschaften des Gateways, alle 10 Sekunden neu | `GET /gateways/{id}` |
 | Observability | Antworten und HTTP-Status der Statusprüfungen | `GET /health`, `GET /ready` (ohne `/api/v1`) |
 
 | Zeitraum | Linien | Energiebalken | Aktualisierung |
@@ -914,7 +918,7 @@ npm run build   # Typprüfung und Build
 ```
 
 ### 20.4 Bekannte Grenzen
-- **Gebäude ohne automatische Aktualisierung:** Die Liste wird beim Öffnen des Menüpunkts geladen, die Anlagen beim Aufklappen.
+- **Gebäude und Heizungssysteme ohne automatische Aktualisierung:** Die Listen werden beim Öffnen des Menüpunkts geladen, die Details beim Aufklappen.
 - **Mittelwerte glätten:** Ab 24 Stunden sind kurze Druckabfälle abgeschwächt oder nicht sichtbar.
 - **Voller API-Zugriff:** Der `API_KEY` erlaubt auch Änderungen und Befehle, nicht nur das Lesen.
 - **Alarmgrenze doppelt gepflegt:** Der Wert 1,0 bar steht in `Charts.tsx` und in `app/services/alert_rules.py`.
