@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertsTable, type SystemOption } from "./AlertsTable";
 import { ApiError, api } from "./api";
+import { BuildingsView } from "./BuildingsView";
 import { Dashboard } from "./Dashboard";
 import { Login } from "./Login";
 import { RANGES, type RangeKey } from "./metrics";
@@ -10,7 +11,13 @@ import { ObservabilityView } from "./ObservabilityView";
 const STORAGE_KEY = "thermopilot-api-key";
 const SYSTEMS_REFRESH = 60_000;
 
-type TabKey = "metrics" | "alerts" | "observability";
+const TABS = {
+  metrics: "Messwerte",
+  buildings: "Gebäude",
+  alerts: "Alarme",
+  observability: "Observability",
+};
+type TabKey = keyof typeof TABS;
 
 export function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem(STORAGE_KEY) ?? "");
@@ -76,39 +83,21 @@ export function App() {
     <>
       <nav className="navbar bg-dark mb-4" data-bs-theme="dark">
         <div className="container-xl">
-          <div className="d-flex align-items-center gap-4">
+          <div className="d-flex flex-wrap align-items-center column-gap-4">
             <span className="navbar-brand mb-0 h1">ThermoPilot Backend</span>
-            <ul className="navbar-nav flex-row gap-2">
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link btn btn-link px-2 py-1 ${tab === "metrics" ? "active fw-semibold text-white" : ""}`}
-                  aria-current={tab === "metrics" ? "page" : undefined}
-                  onClick={() => setTab("metrics")}
-                >
-                  Messwerte
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link btn btn-link px-2 py-1 ${tab === "alerts" ? "active fw-semibold text-white" : ""}`}
-                  aria-current={tab === "alerts" ? "page" : undefined}
-                  onClick={() => setTab("alerts")}
-                >
-                  Alarme
-                </button>
-              </li>
-              <li className="nav-item">
-                <button
-                  type="button"
-                  className={`nav-link btn btn-link px-2 py-1 ${tab === "observability" ? "active fw-semibold text-white" : ""}`}
-                  aria-current={tab === "observability" ? "page" : undefined}
-                  onClick={() => setTab("observability")}
-                >
-                  Observability
-                </button>
-              </li>
+            <ul className="navbar-nav flex-row flex-wrap gap-2">
+              {(Object.keys(TABS) as TabKey[]).map((item) => (
+                <li key={item} className="nav-item">
+                  <button
+                    type="button"
+                    className={`nav-link btn btn-link px-2 py-1 ${tab === item ? "active fw-semibold text-white" : ""}`}
+                    aria-current={tab === item ? "page" : undefined}
+                    onClick={() => setTab(item)}
+                  >
+                    {TABS[item]}
+                  </button>
+                </li>
+              ))}
             </ul>
           </div>
           <button type="button" className="btn btn-outline-light btn-sm" onClick={() => logout()}>
@@ -117,12 +106,13 @@ export function App() {
         </div>
       </nav>
       <main className="container-xl pb-4">
-        {error && !system && tab !== "observability" && (
+        {error && !system && (tab === "metrics" || tab === "alerts") && (
           <div role="alert" className="alert alert-danger">
             {error}
           </div>
         )}
         {tab === "observability" && <ObservabilityView />}
+        {tab === "buildings" && <BuildingsView apiKey={apiKey} onUnauthorized={logout} />}
         {tab === "alerts" && systems && (
           <AlertsTable apiKey={apiKey} systems={systems} onUnauthorized={logout} />
         )}

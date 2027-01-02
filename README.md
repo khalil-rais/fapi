@@ -25,7 +25,7 @@ Datenbankschema und Beispielanlagen werden automatisch angelegt. Danach erreichb
 
 | Adresse | Inhalt |
 | :--- | :--- |
-| <http://localhost:8000> | Weboberfläche mit Messwerten, Diagrammen und Alarmen (API-Key: `dev-api-key`) |
+| <http://localhost:8000> | Weboberfläche mit Messwerten, Gebäuden, Alarmen und Systemstatus (API-Key: `dev-api-key`) |
 | <http://localhost:8000/docs> | API des Backends (API-Key: `dev-api-key`) |
 | <http://localhost:8000/ready> | Zustand von Datenbank und Broker |
 | <http://localhost:8001> | Weboberfläche für Gebäude, Anlagen und Gateways (UI-Schlüssel: `dev-ui-key`) |

@@ -3,12 +3,20 @@ export type Interval = "raw" | "5m" | "1h" | "1d";
 export interface Building {
   id: string;
   name: string;
+  address: string;
+  city: string;
+  postal_code: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface HeatingSystem {
   id: string;
   building_id: string;
   name: string;
+  system_type: "gas" | "heat_pump" | "district_heating" | "hybrid";
+  nominal_power_kw: number;
+  location: string | null;
   target_flow_temp_c: number | null;
 }
 
@@ -132,6 +140,12 @@ const ACTIVE = { is_archived: false };
 
 export const api = {
   buildings: (key: string) => getAll<Building>(key, "buildings", {}),
+  activeBuildings: (key: string, signal: AbortSignal) =>
+    getAll<Building>(key, "buildings", ACTIVE, signal),
+  building: (key: string, buildingId: string, signal: AbortSignal) =>
+    get<Building>(key, `buildings/${buildingId}`, {}, signal),
+  buildingSystems: (key: string, buildingId: string, signal: AbortSignal) =>
+    getAll<HeatingSystem>(key, "heating-systems", { ...ACTIVE, building_id: buildingId }, signal),
   systems: (key: string) => getAll<HeatingSystem>(key, "heating-systems", ACTIVE),
   gateways: (key: string, systemId: string, signal: AbortSignal) =>
     getAll<Gateway>(key, "gateways", { ...ACTIVE, heating_system_id: systemId }, signal),

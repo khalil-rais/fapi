@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`, `fapi-19`, `fapi-20`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`, `fapi-19`, `fapi-20`, `fapi-21`  
 
 ---
 
@@ -31,6 +31,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
 > - **`fapi-19`:** Horizontales Menü mit Backend-Metadaten, Änderungen der Weboberfläche gehen direkt an das Backend, Archivierung von Gateways
 > - **`fapi-20`:** Weboberfläche des Backends mit Messwerten, Diagrammen und Alarmen (Kapitel 20)
+> - **`fapi-21`:** Menüpunkte „Observability“ und „Gebäude“ in der Weboberfläche des Backends (Kapitel 20)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -867,7 +868,7 @@ npm run build   # Typprüfung und Build
 
 ## 20. Weboberfläche des Backends
 
-Unter <http://localhost:8000> zeigt das Backend die Messwerte, die es über MQTT empfangen und gespeichert hat. Die Oberfläche nutzt React, Bootstrap und Recharts und ändert keine Daten. Die Anmeldung erfolgt mit dem `API_KEY`, den der Browser nur für den geöffneten Tab speichert.
+Unter <http://localhost:8000> zeigt das Backend die Messwerte, die es über MQTT empfangen und gespeichert hat. Die Oberfläche nutzt React, Bootstrap und Recharts. Das Menü enthält „Messwerte“, „Gebäude“, „Alarme“ und „Observability“. Die einzige Änderung, die sie vornimmt, ist das Bestätigen von Alarmen. Die Anmeldung erfolgt mit dem `API_KEY`, den der Browser nur für den geöffneten Tab speichert.
 
 ### 20.1 Aufbau
 
@@ -888,6 +889,9 @@ Browser (React) ─────┘  /api/v1, X-API-Key
 | Auswertung | Energie, CO₂, Laufzeit, Spreizung, Anzahl der Messwerte | `GET /heating-systems/{id}/efficiency` |
 | Diagramme | Temperaturen, Druck mit Alarmgrenze, Energieverbrauch | `GET /heating-systems/{id}/telemetry` |
 | Alarme | Tabelle mit Status, Schweregrad, Regel, Meldung, Zeitstempeln und Bestätigung | `GET /alerts`, `POST /alerts/{id}/acknowledge` |
+| Gebäude | Liste der aktiven Gebäude | `GET /buildings` |
+| Gebäude, Klick auf eine Zeile | Gebäudedaten und aktive Heizungsanlagen | `GET /buildings/{id}`, `GET /heating-systems?building_id={id}` |
+| Observability | Antworten und HTTP-Status der Statusprüfungen | `GET /health`, `GET /ready` (ohne `/api/v1`) |
 
 | Zeitraum | Linien | Energiebalken | Aktualisierung |
 | :--- | :--- | :--- | :--- |
@@ -900,7 +904,7 @@ Browser (React) ─────┘  /api/v1, X-API-Key
 
 ### 20.3 Entwicklung
 
-Benötigt wird Node.js 24. Der Entwicklungsserver leitet `/api` an das laufende Backend auf Port 8000 weiter:
+Benötigt wird Node.js 24. Der Entwicklungsserver leitet `/api`, `/health` und `/ready` an das laufende Backend auf Port 8000 weiter:
 
 ```bash
 cd app/ui
@@ -910,6 +914,7 @@ npm run build   # Typprüfung und Build
 ```
 
 ### 20.4 Bekannte Grenzen
+- **Gebäude ohne automatische Aktualisierung:** Die Liste wird beim Öffnen des Menüpunkts geladen, die Anlagen beim Aufklappen.
 - **Mittelwerte glätten:** Ab 24 Stunden sind kurze Druckabfälle abgeschwächt oder nicht sichtbar.
 - **Voller API-Zugriff:** Der `API_KEY` erlaubt auch Änderungen und Befehle, nicht nur das Lesen.
 - **Alarmgrenze doppelt gepflegt:** Der Wert 1,0 bar steht in `Charts.tsx` und in `app/services/alert_rules.py`.
