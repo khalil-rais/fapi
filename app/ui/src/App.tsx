@@ -4,12 +4,13 @@ import { ApiError, api } from "./api";
 import { Dashboard } from "./Dashboard";
 import { Login } from "./Login";
 import { RANGES, type RangeKey } from "./metrics";
+import { ObservabilityView } from "./ObservabilityView";
 
 // sessionStorage: Der Schlüssel verschwindet mit dem Schließen des Tabs.
 const STORAGE_KEY = "thermopilot-api-key";
 const SYSTEMS_REFRESH = 60_000;
 
-type TabKey = "metrics" | "alerts";
+type TabKey = "metrics" | "alerts" | "observability";
 
 export function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem(STORAGE_KEY) ?? "");
@@ -98,6 +99,16 @@ export function App() {
                   Alarme
                 </button>
               </li>
+              <li className="nav-item">
+                <button
+                  type="button"
+                  className={`nav-link btn btn-link px-2 py-1 ${tab === "observability" ? "active fw-semibold text-white" : ""}`}
+                  aria-current={tab === "observability" ? "page" : undefined}
+                  onClick={() => setTab("observability")}
+                >
+                  Observability
+                </button>
+              </li>
             </ul>
           </div>
           <button type="button" className="btn btn-outline-light btn-sm" onClick={() => logout()}>
@@ -106,11 +117,12 @@ export function App() {
         </div>
       </nav>
       <main className="container-xl pb-4">
-        {error && !system && (
+        {error && !system && tab !== "observability" && (
           <div role="alert" className="alert alert-danger">
             {error}
           </div>
         )}
+        {tab === "observability" && <ObservabilityView />}
         {tab === "alerts" && systems && (
           <AlertsTable apiKey={apiKey} systems={systems} onUnauthorized={logout} />
         )}

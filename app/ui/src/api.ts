@@ -55,6 +55,23 @@ export interface AlertList {
   total: number;
 }
 
+export interface HealthPayload {
+  status: string;
+}
+
+export interface ReadinessPayload {
+  status: "ready" | "not_ready";
+  checks: {
+    database: "ok" | "unavailable";
+    mqtt: "ok" | "unavailable";
+  };
+}
+
+export interface ProbeResponse<T> {
+  httpStatus: number;
+  data: T | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -146,4 +163,14 @@ export const api = {
     ),
   acknowledgeAlert: (key: string, alertId: string) =>
     request<Alert>("POST", key, `alerts/${alertId}/acknowledge`),
+  async health(signal?: AbortSignal): Promise<ProbeResponse<HealthPayload>> {
+    const response = await fetch("/health", { signal });
+    const data = (await response.json().catch(() => null)) as HealthPayload | null;
+    return { httpStatus: response.status, data };
+  },
+  async ready(signal?: AbortSignal): Promise<ProbeResponse<ReadinessPayload>> {
+    const response = await fetch("/ready", { signal });
+    const data = (await response.json().catch(() => null)) as ReadinessPayload | null;
+    return { httpStatus: response.status, data };
+  },
 };
