@@ -7,5 +7,11 @@ export default defineConfig({
   base: "/ui/",
   build: { chunkSizeWarningLimit: 800 },
   // `npm run dev` nutzt die API des laufenden Backend-Containers.
-  server: { proxy: { "/api": "http://127.0.0.1:8000" } },
+  server: {
+    proxy: {
+      "/api": "http://127.0.0.1:8000",
+      "/health": "http://127.0.0.1:8000",
+      "/ready": "http://127.0.0.1:8000",
+    },
+  },
 });
