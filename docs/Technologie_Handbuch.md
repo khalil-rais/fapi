@@ -2,7 +2,7 @@
 
 **Dokumenttyp:** Technisches Handbuch  
 **Projekt:** ThermoPilot (IoT-Heizungstelemetrie, Fehlererkennung & Fernoptimierung)  
-**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`, `fapi-19`  
+**Ticket:** `fapi-2`, `fapi-3`, `fapi-4`, `fapi-5`, `fapi-6`, `fapi-7`, `fapi-8`, `fapi-9`, `fapi-10`, `fapi-11`, `fapi-19`, `fapi-20`  
 
 ---
 
@@ -16,7 +16,7 @@ ThermoPilot verarbeitet kontinuierliche Sensordaten aus Heizungsanlagen, erkennt
 
 Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird als eigenständiger Container über `docker-compose.yml` betrieben.
 
-> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 19):
+> **Umsetzungsstand:** Die Kapitel 2 bis 5 beschreiben das Zielbild. Umgesetzt sind bisher (Kapitel 6 bis 20):
 >
 > - **`fapi-2`:** Grundgerüst, Container-Stack, JSON-Logging sowie `/health` und `/ready`
 > - **`fapi-3`:** Datenbankschema, Alembic-Migrationen, versioniertes Routing unter `/api/v1` und API-Key-Authentifizierung
@@ -30,6 +30,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 > - **`fapi-10`:** CI-Pipeline, `README.md` und Architekturentscheidungen (`docs/architecture.md`)
 > - **`fapi-11`:** Weboberfläche des Clients zum Verwalten der Entitäten (Kapitel 19)
 > - **`fapi-19`:** Horizontales Menü mit Backend-Metadaten, Änderungen der Weboberfläche gehen direkt an das Backend, Archivierung von Gateways
+> - **`fapi-20`:** Weboberfläche des Backends mit Messwerten, Diagrammen und Alarmen (Kapitel 20)
 >
 > Continuous Aggregates (Kapitel 3.2) werden bisher nicht eingesetzt.
 
@@ -117,7 +118,7 @@ Jede Komponente erfüllt eine klar abgegrenzte Aufgabe im Gesamtsystem und wird 
 
 | Komponente | Service | Image | Port | Protokoll | Aufgabe im Stack |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **FastAPI** | `api` | Eigenes Image (`python:3.13-slim`) | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability |
+| **FastAPI** | `api` | Eigenes Image (`python:3.13-slim`) | `8000` | HTTP / REST | API, Geschäftslogik, MQTT-Client, Observability und Weboberfläche (siehe Kapitel 20) |
 | **TimescaleDB** | `timescaledb` | `timescale/timescaledb:2.17.2-pg17` | `5432` | PostgreSQL Wire Protocol | Relationale Stammdaten & Zeitreihen-Hypertables |
 | **Eclipse Mosquitto** | `mosquitto` | `eclipse-mosquitto:2.0` | `1883` | MQTT (TCP) | Nachrichtenvermittlung zwischen Gateways und Backend |
 | **Client** | `client` | Eigenes Image (`client/Dockerfile`) | `8001` | HTTP / REST, MQTT | Entitäten der Anlagenseite (siehe Kapitel 17) und Weboberfläche (siehe Kapitel 19) |
@@ -163,7 +164,8 @@ app/
 ├── models/            SQLAlchemy-Modelle und Enums
 ├── db/                Deklarative Basis und Datenbank-Sessions
 ├── mqtt/              MQTT-Client mit Subscriptions und automatischem Reconnect
-└── core/              Konfiguration, Logging und Authentifizierung
+├── core/              Konfiguration, Logging und Authentifizierung
+└── ui/                Weboberfläche mit React und Bootstrap (siehe Kapitel 20)
 client/                Client-Container der Anlagenseite (siehe Kapitel 17)
 └── ui/                Weboberfläche mit React und Tailwind (siehe Kapitel 19)
 scripts/               Prüfung des laufenden Stacks (`demo_check.py`)
@@ -287,7 +289,7 @@ Der GitHub-Actions-Workflow `.github/workflows/ci.yml` läuft bei jedem Pull Req
 | :--- | :--- |
 | Linting und Typprüfung | `uv.lock` aktuell, `ruff check`, `ruff format --check`, `mypy` |
 | Unit- und Integrationstests | Migrationen auf leerer Datenbank, `alembic check`, `pytest` gegen TimescaleDB und Mosquitto |
-| Demo mit Docker Compose | Baut alle Images samt Weboberfläche, startet den gesamten Stack und führt `scripts/demo_check.py` aus |
+| Demo mit Docker Compose | Baut alle Images samt beiden Weboberflächen, startet den gesamten Stack und führt `scripts/demo_check.py` aus |
 
 - `REQUIRE_INTEGRATION=1` verhindert, dass Integrationstests bei fehlenden Diensten still übersprungen werden.
 - Die Actions sind auf Commit-SHAs festgelegt. Aktualisierungen erfolgen bewusst von Hand.
@@ -860,3 +862,55 @@ npm run build   # Typprüfung und Build
 - **Ein Schlüssel für alle:** Es gibt keine Benutzer, keine Rollen und kein Änderungsprotokoll.
 - **Keine Oberflächentests:** Automatisiert getestet ist die API (`TC-053` bis `TC-063`), die React-Komponenten nicht.
 - **Keine Live-Aktualisierung:** Änderungen durch Befehle erscheinen erst nach „Aktualisieren“.
+
+---
+
+## 20. Weboberfläche des Backends
+
+Unter <http://localhost:8000> zeigt das Backend die Messwerte, die es über MQTT empfangen und gespeichert hat. Die Oberfläche nutzt React, Bootstrap und Recharts und ändert keine Daten. Die Anmeldung erfolgt mit dem `API_KEY`, den der Browser nur für den geöffneten Tab speichert.
+
+### 20.1 Aufbau
+
+```text
+Gateway ──MQTT──► Backend ──► TimescaleDB
+                     ▲
+Browser (React) ─────┘  /api/v1, X-API-Key
+```
+
+`app/ui/src/` enthält die Oberfläche. Das `Dockerfile` baut sie in einer Node-Stufe, FastAPI liefert die Dateien unter `/ui/` aus und leitet `/` dorthin weiter. Ohne Build (z. B. bei einem lokalen Start mit `uv`) fehlen nur diese beiden Adressen.
+
+### 20.2 Anzeige
+
+| Bereich | Inhalt | Quelle |
+| :--- | :--- | :--- |
+| Gateway | Status und letzter Kontakt | `GET /gateways` |
+| Aktuelle Messwerte | Vorlauf, Sollwert, Rücklauf, Außen, Druck, Brenner/Verdichter | `GET /heating-systems/{id}/telemetry`, Sollwert aus `GET /heating-systems` |
+| Auswertung | Energie, CO₂, Laufzeit, Spreizung, Anzahl der Messwerte | `GET /heating-systems/{id}/efficiency` |
+| Diagramme | Temperaturen, Druck mit Alarmgrenze, Energieverbrauch | `GET /heating-systems/{id}/telemetry` |
+| Alarme | Tabelle mit Status, Schweregrad, Regel, Meldung, Zeitstempeln und Bestätigung | `GET /alerts`, `POST /alerts/{id}/acknowledge` |
+
+| Zeitraum | Linien | Energiebalken | Aktualisierung |
+| :--- | :--- | :--- | :--- |
+| 15 Minuten, 1 Stunde | Einzelne Messwerte | 5 Minuten | 10 Sekunden |
+| 24 Stunden | Mittelwerte je 5 Minuten | 1 Stunde | 60 Sekunden |
+| 7 Tage, 30 Tage | Mittelwerte je Stunde | 1 Tag | 60 Sekunden |
+
+- **Beginn des Zeitraums:** Er wird auf einen vollen Energiebalken abgerundet. „1 Stunde“ umfasst deshalb bis zu 65 Minuten, „7 Tage“ bis zu 8 Tage. Tagesbalken beginnen um Mitternacht UTC.
+- **Datenlücken:** Die Linien werden unterbrochen. Messwerte, die älter als 5 Minuten sind, gelten nicht als aktuell.
+
+### 20.3 Entwicklung
+
+Benötigt wird Node.js 24. Der Entwicklungsserver leitet `/api` an das laufende Backend auf Port 8000 weiter:
+
+```bash
+cd app/ui
+npm ci
+npm run dev
+npm run build   # Typprüfung und Build
+```
+
+### 20.4 Bekannte Grenzen
+- **Mittelwerte glätten:** Ab 24 Stunden sind kurze Druckabfälle abgeschwächt oder nicht sichtbar.
+- **Voller API-Zugriff:** Der `API_KEY` erlaubt auch Änderungen und Befehle, nicht nur das Lesen.
+- **Alarmgrenze doppelt gepflegt:** Der Wert 1,0 bar steht in `Charts.tsx` und in `app/services/alert_rules.py`.
+- **Keine Oberflächentests:** Automatisiert getestet ist nur die Auslieferung (`TC-065`).

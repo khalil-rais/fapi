@@ -4,7 +4,7 @@
 
 Backend für vernetzte Heizungsanlagen: Es nimmt Telemetrie von IoT-Gateways über MQTT auf, erkennt Störungen, berechnet Effizienz- und CO₂-Kennzahlen und sendet Optimierungsbefehle zurück. Ein Simulator liefert Live-Daten, sodass die Demo ohne Hardware läuft.
 
-**Technik:** Python 3.13, FastAPI, SQLAlchemy (async), TimescaleDB, Eclipse Mosquitto, Alembic, React, Tailwind CSS, Docker Compose
+**Technik:** Python 3.13, FastAPI, SQLAlchemy (async), TimescaleDB, Eclipse Mosquitto, Alembic, React, Bootstrap, Tailwind CSS, Docker Compose
 
 ```text
 simulator ──(Telemetrie)──► Mosquitto ──► api ──► TimescaleDB
@@ -25,6 +25,7 @@ Datenbankschema und Beispielanlagen werden automatisch angelegt. Danach erreichb
 
 | Adresse | Inhalt |
 | :--- | :--- |
+| <http://localhost:8000> | Weboberfläche mit Messwerten, Diagrammen und Alarmen (API-Key: `dev-api-key`) |
 | <http://localhost:8000/docs> | API des Backends (API-Key: `dev-api-key`) |
 | <http://localhost:8000/ready> | Zustand von Datenbank und Broker |
 | <http://localhost:8001> | Weboberfläche für Gebäude, Anlagen und Gateways (UI-Schlüssel: `dev-ui-key`) |
@@ -85,7 +86,7 @@ Ohne laufende Dienste werden die Integrationstests übersprungen. Vor einem Pull
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
-Die Weboberfläche liegt in `client/ui` und braucht zum Entwickeln Node.js 24: `npm ci && npm run dev`. Für den Betrieb baut Docker sie mit.
+Die Weboberflächen liegen in `app/ui` (Backend) und `client/ui` (Client). Zum Entwickeln brauchen sie Node.js 24, jeweils im Ordner: `npm ci && npm run dev`. Für den Betrieb baut Docker sie mit.
 
 Die [CI](.github/workflows/ci.yml) führt dieselben Prüfungen aus und startet zusätzlich die komplette Demo.
 
@@ -93,7 +94,7 @@ Die [CI](.github/workflows/ci.yml) führt dieselben Prüfungen aus und startet z
 
 | Pfad | Inhalt |
 | :--- | :--- |
-| `app/` | Backend: `api/` → `services/` → `repositories/` |
+| `app/` | Backend: `api/` → `services/` → `repositories/`, Weboberfläche (`ui/`) |
 | `client/` | Anlagenseite: Entitäten, Client-API, Weboberfläche (`ui/`) und Simulator |
 | `alembic/` | Datenbankmigrationen |
 | `tests/` | Unit- und Integrationstests |
