@@ -1,27 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, type Entities, type Entity, type Kind, type Settings } from "./api";
+import {
+  ApiError,
+  api,
+  type BackendMeta,
+  type Entities,
+  type Entity,
+  type Kind,
+  type Settings,
+} from "./api";
 import { DeleteDialog } from "./DeleteDialog";
 import { EntityForm } from "./EntityForm";
 import { EntityTable } from "./EntityTable";
 import { Login } from "./Login";
+import { MetaView } from "./MetaView";
 import { KINDS } from "./model";
 
 // sessionStorage: Der Schlüssel verschwindet mit dem Schließen des Tabs.
 const STORAGE_KEY = "thermopilot-ui-key";
 
+type Section = "meta" | "entities";
 type OpenDialog = { type: "form"; entity: Entity | null } | { type: "delete"; entity: Entity };
 
 export function App() {
   const [uiKey, setUiKey] = useState(() => sessionStorage.getItem(STORAGE_KEY) ?? "");
+  const [section, setSection] = useState<Section>("meta");
   const [kind, setKind] = useState<Kind>("buildings");
   const [entities, setEntities] = useState<Entities | null>(null);
+  const [meta, setMeta] = useState<BackendMeta | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState("");
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [error, setError] = useState("");
 
   const logout = useCallback((message = "") => {
     sessionStorage.removeItem(STORAGE_KEY);
     setUiKey("");
+    setSection("meta");
     setEntities(null);
+    setMeta(null);
+    setMetaError("");
     setDialog(null);
     setError(message);
   }, []);
@@ -40,9 +57,27 @@ export function App() {
     [logout],
   );
 
+  const loadMeta = useCallback(
+    async (key: string) => {
+      setMetaLoading(true);
+      setMetaError("");
+      try {
+        setMeta(await api.getBackendMeta(key));
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 401) logout(reason.message);
+        else setMetaError(reason instanceof Error ? reason.message : String(reason));
+      } finally {
+        setMetaLoading(false);
+      }
+    },
+    [logout],
+  );
+
   useEffect(() => {
-    if (uiKey) void load(uiKey);
-  }, [uiKey, load]);
+    if (!uiKey) return;
+    void load(uiKey);
+    void loadMeta(uiKey);
+  }, [uiKey, load, loadMeta]);
 
   if (!uiKey) return <Login error={error} onLogin={setUiKey} />;
 
@@ -61,10 +96,14 @@ export function App() {
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-8">
-      <header className="mb-6 flex items-center justify-between">
+      <header className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-semibold">ThermoPilot Client</h1>
         <div className="flex gap-2">
-          <button type="button" className="btn btn-secondary" onClick={() => load(uiKey)}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => (section === "meta" ? void loadMeta(uiKey) : void load(uiKey))}
+          >
             Aktualisieren
           </button>
           <button type="button" className="btn btn-secondary" onClick={() => logout()}>
@@ -73,13 +112,49 @@ export function App() {
         </div>
       </header>
 
+      <nav
+        aria-label="Hauptmenü"
+        className="mb-6 flex items-center gap-2 border-b border-slate-200 pb-3"
+      >
+        <button
+          type="button"
+          aria-current={section === "meta" ? "page" : undefined}
+          className={`btn ${section === "meta" ? "bg-teal-700 text-white" : "text-slate-700 hover:bg-slate-200"}`}
+          onClick={() => {
+            setSection("meta");
+            void loadMeta(uiKey);
+          }}
+        >
+          GET /api/v1/meta
+        </button>
+        <button
+          type="button"
+          aria-current={section === "entities" ? "page" : undefined}
+          className={`btn ${section === "entities" ? "bg-teal-700 text-white" : "text-slate-700 hover:bg-slate-200"}`}
+          onClick={() => setSection("entities")}
+        >
+          Entitäten
+        </button>
+      </nav>
+
       {error && (
         <p role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
           {error}
         </p>
       )}
 
-      {entities && (
+      {section === "meta" && (
+        <main>
+          <MetaView
+            meta={meta}
+            loading={metaLoading}
+            error={metaError}
+            onReload={() => void loadMeta(uiKey)}
+          />
+        </main>
+      )}
+
+      {section === "entities" && entities && (
         <main>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <nav aria-label="Entitäten" className="flex gap-1">
@@ -112,8 +187,7 @@ export function App() {
             />
           </section>
           <p className="mt-3 text-xs text-slate-500">
-            Änderungen werden nur in <code>client/entities</code> gespeichert. Neue Einträge
-            registriert der Client beim nächsten Start am Backend.
+            Änderungen werden an das Backend gesendet und in <code>client/entities</code> gespeichert.
           </p>
         </main>
       )}

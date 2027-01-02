@@ -1,10 +1,11 @@
-"""Verwaltung für die UI: CRUD auf dem Ordner der Entitäten, ohne Aufruf des Backends."""
+"""Verwaltung für die UI: CRUD auf dem Ordner der Entitäten und am Backend."""
 
 import secrets
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NoReturn
 from uuid import UUID
 
+import httpx2
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ValidationError
@@ -128,7 +129,75 @@ def _check_relations(store: EntityStore, settings: BaseModel, own_name: str | No
                 _reject(409, message, {"serial_number": "Bereits vergeben."})
 
 
+async def _backend_request(
+    request: Request,
+    method: str,
+    path: str,
+    api_key: str,
+    json: dict[str, Any] | None = None,
+) -> httpx2.Response:
+    config: ClientSettings = request.app.state.settings
+    headers = {"X-API-Key": api_key}
+    existing: httpx2.AsyncClient | None = getattr(request.app.state, "backend_http", None)
+    try:
+        if existing is not None:
+            return await existing.request(method, path, headers=headers, json=json)
+        async with httpx2.AsyncClient(base_url=config.backend_url, timeout=10) as http:
+            return await http.request(method, path, headers=headers, json=json)
+    except httpx2.HTTPError:
+        _reject(502, "Backend ist nicht erreichbar.")
+
+
+def _entity_backend_key(entity: Entity[Any, Any], config: ClientSettings) -> str:
+    return (
+        entity.keys().backend_api_key.get_secret_value()
+        or config.new_entity_backend_api_key.get_secret_value()
+    )
+
+
+def _backend_create_payload(
+    store: EntityStore, kind_name: KindName, settings: BaseModel
+) -> dict[str, Any]:
+    payload = settings.model_dump(mode="json", exclude={"night_setback"})
+    if kind_name == "heating-systems":
+        payload["building_id"] = _parent_backend_id(store, BUILDINGS, payload, "building")
+    elif kind_name == "gateways":
+        payload["heating_system_id"] = _parent_backend_id(
+            store, HEATING_SYSTEMS, payload, "heating_system"
+        )
+    return payload
+
+
+def _parent_backend_id(
+    store: EntityStore, kind: Kind[Any, Any], payload: dict[str, Any], field: str
+) -> str:
+    """Entfernt den Ordnernamen aus `payload` und liefert die zugehörige Backend-ID."""
+    parent = store.find(kind, payload.pop(field))
+    backend_id = _view(parent).backend_id if parent is not None else None
+    if backend_id is None:
+        message = "Noch nicht am Backend registriert."
+        _reject(
+            409, f"Die gewählte Zuordnung ist noch nicht registriert ({field}).", {field: message}
+        )
+    return str(backend_id)
+
+
+def _check_response(response: httpx2.Response) -> None:
+    if response.status_code >= 400:
+        _reject(502, f"Backend antwortete mit HTTP {response.status_code}.")
+
+
 # `async def` ohne await: Dateizugriffe laufen so nacheinander in der Event-Loop.
+@router.get("/backend/meta", summary="Backend-Metadaten (GET /api/v1/meta)")
+async def get_backend_meta(request: Request) -> dict[str, Any]:
+    config: ClientSettings = request.app.state.settings
+    key = config.new_entity_backend_api_key.get_secret_value()
+    response = await _backend_request(request, "GET", "/api/v1/meta", key)
+    _check_response(response)
+    data: dict[str, Any] = response.json()
+    return data
+
+
 @router.get("/{kind_name}", summary="Entitäten auflisten")
 async def list_entities(kind_name: KindName, request: Request) -> list[EntityView]:
     return [_view(entity) for entity in _store(request).entities(KINDS[kind_name])]
@@ -142,7 +211,16 @@ async def create_entity(kind_name: KindName, values: Settings, request: Request)
     label = settings.serial_number if isinstance(settings, GatewaySettings) else values["name"]
     config: ClientSettings = request.app.state.settings
     key = config.new_entity_backend_api_key.get_secret_value()
-    return _view(store.create(kind, label, settings, key))
+    payload = _backend_create_payload(store, kind_name, settings)
+    response = await _backend_request(request, "POST", f"/api/v1/{kind_name}", key, json=payload)
+    if response.status_code == 409 and isinstance(settings, GatewaySettings):
+        message = "Die Seriennummer ist im Backend bereits vergeben."
+        _reject(409, message, {"serial_number": "Bereits vergeben."})
+    _check_response(response)
+    backend_id = UUID(response.json()["id"])
+    entity = store.create(kind, label, settings, key)
+    entity.update_status(backend_id=backend_id, last_sync_at=datetime.now(UTC), last_error=None)
+    return _view(entity)
 
 
 @router.patch("/{kind_name}/{name}", summary="Einstellungen ändern")
@@ -163,7 +241,22 @@ async def update_entity(
             message = "Nach der Registrierung nicht mehr änderbar."
             _reject(409, message, dict.fromkeys(fixed, message))
     _check_relations(store, settings, name)
+    if current.backend_id is not None:
+        backend_changes = {k: v for k, v in changes.items() if k != "night_setback"}
+        if backend_changes:
+            config: ClientSettings = request.app.state.settings
+            key = _entity_backend_key(entity, config)
+            response = await _backend_request(
+                request,
+                "PATCH",
+                f"/api/v1/{kind_name}/{current.backend_id}",
+                key,
+                json=backend_changes,
+            )
+            _check_response(response)
     entity.update_settings(changes)
+    if current.backend_id is not None:
+        entity.update_status(last_sync_at=datetime.now(UTC), last_error=None)
     return _view(entity)
 
 
@@ -184,4 +277,12 @@ async def delete_entity(kind_name: KindName, name: str, request: Request) -> Non
         ]
         if used_by:
             _reject(409, f"Wird noch verwendet von: {', '.join(used_by)}.")
+    backend_id = _view(entity).backend_id
+    if backend_id is not None:
+        key = _entity_backend_key(entity, request.app.state.settings)
+        response = await _backend_request(
+            request, "POST", f"/api/v1/{kind_name}/{backend_id}/archive", key
+        )
+        if response.status_code != 404:  # 404: Das Backend kennt den Eintrag nicht mehr.
+            _check_response(response)
     store.delete(entity)

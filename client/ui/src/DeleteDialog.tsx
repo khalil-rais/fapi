@@ -31,7 +31,7 @@ export function DeleteDialog({ entity, singular, onDelete, onClose }: Props) {
           <strong>{displayName(entity)}</strong> wird mit Einstellungen und Schlüsseln endgültig
           gelöscht.
         </p>
-        {entity.backend_id && <p>Der Eintrag im Backend bleibt bestehen.</p>}
+        {entity.backend_id && <p>Im Backend wird der Eintrag archiviert, Messwerte und Befehle bleiben erhalten.</p>}
         {error && (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-800">
             {error}

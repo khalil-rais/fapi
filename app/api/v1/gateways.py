@@ -45,12 +45,14 @@ async def list_gateways(
     offset: Annotated[int, Query(ge=0)] = 0,
     heating_system_id: Annotated[uuid.UUID | None, Query()] = None,
     gateway_status: Annotated[GatewayStatus | None, Query(alias="status")] = None,
+    is_archived: Annotated[bool | None, Query()] = None,
 ) -> PaginatedResponse[GatewayRead]:
     items, total = await service.list(
         limit=limit,
         offset=offset,
         heating_system_id=heating_system_id,
         status=gateway_status,
+        is_archived=is_archived,
     )
     return PaginatedResponse(
         items=[GatewayRead.model_validate(item) for item in items],
@@ -79,3 +81,15 @@ async def update_gateway(
     service: Annotated[GatewayService, Depends(get_gateway_service)],
 ) -> GatewayRead:
     return GatewayRead.model_validate(await service.update(gateway_id, payload))
+
+
+@router.post(
+    "/{gateway_id}/archive",
+    response_model=GatewayRead,
+    summary="IoT-Gateway archivieren",
+)
+async def archive_gateway(
+    gateway_id: uuid.UUID,
+    service: Annotated[GatewayService, Depends(get_gateway_service)],
+) -> GatewayRead:
+    return GatewayRead.model_validate(await service.archive(gateway_id))

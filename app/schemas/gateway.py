@@ -29,5 +29,6 @@ class GatewayRead(BaseModel):
     status: GatewayStatus
     firmware_version: str
     last_seen_at: datetime | None
+    is_archived: bool
     created_at: datetime
     updated_at: datetime

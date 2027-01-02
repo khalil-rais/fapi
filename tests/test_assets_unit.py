@@ -103,7 +103,14 @@ class InMemoryGatewayRepo:
 
     async def create(self, data: dict[str, Any]) -> Gateway:
         now = utc_now()
-        item = Gateway(id=uuid.uuid4(), last_seen_at=None, created_at=now, updated_at=now, **data)
+        item = Gateway(
+            id=uuid.uuid4(),
+            last_seen_at=None,
+            is_archived=False,
+            created_at=now,
+            updated_at=now,
+            **data,
+        )
         self._items[item.id] = item
         return item
 
@@ -111,7 +118,14 @@ class InMemoryGatewayRepo:
         return self._items.get(gateway_id)
 
     async def get_by_serial(self, serial_number: str) -> Gateway | None:
-        return next((g for g in self._items.values() if g.serial_number == serial_number), None)
+        return next(
+            (
+                g
+                for g in self._items.values()
+                if g.serial_number == serial_number and not g.is_archived
+            ),
+            None,
+        )
 
     async def list(
         self,
@@ -120,12 +134,15 @@ class InMemoryGatewayRepo:
         offset: int,
         heating_system_id: uuid.UUID | None = None,
         status: GatewayStatus | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]:
         rows = list(self._items.values())
         if heating_system_id is not None:
             rows = [r for r in rows if r.heating_system_id == heating_system_id]
         if status is not None:
             rows = [r for r in rows if r.status == status]
+        if is_archived is not None:
+            rows = [r for r in rows if r.is_archived == is_archived]
         return rows[offset : offset + limit], len(rows)
 
     async def update(self, gateway: Gateway, data: dict[str, Any]) -> Gateway:

@@ -90,7 +90,12 @@ class FakeGateways:
         return next((g for g in self.gateways if g.id == gateway_id), None)
 
     async def list(
-        self, *, limit: int, offset: int, heating_system_id: uuid.UUID | None = None
+        self,
+        *,
+        limit: int,
+        offset: int,
+        heating_system_id: uuid.UUID | None = None,
+        is_archived: bool | None = None,
     ) -> tuple[list[Gateway], int]:
         return self.gateways[offset : offset + limit], len(self.gateways)
 

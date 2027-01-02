@@ -47,7 +47,12 @@ Dieses Dokument hält fest, **warum** ThermoPilot so aufgebaut ist. Wie die Teil
 - **Grund:** `docker compose up` genügt auch bei leerer Datenbank, und mehrere API-Instanzen würden nicht gleichzeitig migrieren.
 - **Preis:** Schlägt eine Migration fehl, startet die API nicht.
 
-## 10. Weboberfläche ändert nur Dateien
-- **Entscheidung:** Die React-Oberfläche des Clients bearbeitet ausschließlich `client/entities/`, FastAPI liefert sie im selben Container aus.
-- **Grund:** Der Client bleibt der einzige schreibende Prozess, und es braucht weder eine Datenbank noch einen weiteren Service oder CORS.
-- **Preis:** Änderungen und Löschungen erreichen das Backend nicht, neue Einträge erst beim nächsten Start des Clients.
+## 10. Weboberfläche: erst das Backend, dann die Dateien
+- **Entscheidung:** Die React-Oberfläche spricht nur mit dem Client. Dieser sendet Änderungen an das Backend und schreibt danach `client/entities/`.
+- **Grund:** Lehnt das Backend ab, bleibt lokal alles unverändert. Backend-Schlüssel bleiben auf dem Server, und CORS ist nicht nötig.
+- **Preis:** Ohne Backend sind registrierte Einträge nicht änderbar. Eine gemeinsame Transaktion gibt es nicht.
+
+## 11. Gateways archivieren statt löschen
+- **Entscheidung:** `is_archived` wie bei Gebäuden und Anlagen. Die Seriennummer ist nur unter aktiven Gateways eindeutig.
+- **Grund:** Ein Löschen entfernte per `ON DELETE CASCADE` auch Befehle und Messwerte, das Audit-Log wäre lückenhaft.
+- **Preis:** Ein erneut angelegtes Gerät erhält eine neue ID, seine Historie verteilt sich auf zwei Einträge.

@@ -56,9 +56,9 @@ class TelemetryService:
             return False
 
         gateway = await self._repo.get_gateway(gateway_id)
-        if gateway is None:
+        if gateway is None or gateway.is_archived:
             logger.warning(
-                "Ignoring telemetry for unknown gateway",
+                "Ignoring telemetry for unknown or archived gateway",
                 extra={"gateway_id": str(gateway_id)},
             )
             return False

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, func, not_, select, update
+from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -131,13 +131,17 @@ class AlertRepository:
             .where(
                 Gateway.last_seen_at < cutoff,
                 HeatingSystem.is_archived.is_(False),
+                Gateway.is_archived.is_(False),
                 ~has_open_alert,
             )
         )
         return list((await self._session.scalars(stmt)).all())
 
     async def resolve_recovered_gateways(self, cutoff: datetime, at: datetime) -> int:
-        recovered = select(Gateway.id).where(Gateway.last_seen_at >= cutoff)
+        # Ein archiviertes Gateway meldet sich nie wieder, sein Alarm bliebe sonst ewig offen.
+        recovered = select(Gateway.id).where(
+            or_(Gateway.last_seen_at >= cutoff, Gateway.is_archived.is_(True))
+        )
         stmt = (
             update(Alert)
             .where(
